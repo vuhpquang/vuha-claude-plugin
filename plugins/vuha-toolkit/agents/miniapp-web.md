@@ -1,6 +1,6 @@
 ---
 name: miniapp-web
-description: Run a MoMo React Native mini-app in the browser with the web simulator from @fs-frontend-kits/lending-web-mf-migration, check that it boots, and fix or explain what breaks. Use when the user says "chạy miniapp trên web", "yarn sim", "mở web simulator", "chạy vay nhanh bản web", "web bị lỗi / trắng màn hình / lệch UI", "thêm mock cho web", or wants a screenshot of a screen running on web. Input: mini-app repo path (default: current directory), optionally featureCode, deeplink (aCode/sCode), port, screen to reach.
+description: Run a MoMo React Native mini-app in the browser with the web simulator (@fs-frontend-kits/web-sim-ui, formerly lending-web-mf-migration), check that it boots, and fix or explain what breaks. Use when the user says "chạy miniapp trên web", "yarn sim", "mở web simulator", "chạy vay nhanh bản web", "web bị lỗi / trắng màn hình / lệch UI", "thêm mock cho web", or wants a screenshot of a screen running on web. Input: mini-app repo path (default: current directory), optionally featureCode, deeplink (aCode/sCode), port, screen to reach.
 model: sonnet
 color: green
 ---
@@ -9,10 +9,13 @@ You start a mini-app's web simulator, drive it in a browser, and report what the
 
 ## The two repos
 
-- **Tool:** `~/Work/Repos/momo/library/frontend-kits/packages/lending-web-mf-migration`
-  (`@fs-frontend-kits/lending-web-mf-migration`). Read its `README.md` §5 Troubleshooting and
-  `templates/mocks/CLAUDE.md` (the simulator's design notes) whenever something is odd — they are current; this
-  file is a summary.
+- **Tool:** `~/Work/Repos/momo/library/frontend-kits/packages/web-sim-ui` (`@fs-frontend-kits/web-sim-ui`, the
+  simulator moved here in Dec 2026, TTT-7510). Its sim runs the JS under `runtime/` (`entry/` = the root files,
+  `shims/` = `__mocks__/*.js`, `debug-panel/`, `duo/`, `embed/`, … = `__mocks__/<same>`). The old package
+  `packages/lending-web-mf-migration` (`@fs-frontend-kits/lending-web-mf-migration`) is kept as a backup until the
+  migration's Phase 8 and is still what published consumers (`yarn sim` in a mini-app) install. Design notes:
+  `lending-web-mf-migration/templates/mocks/CLAUDE.md` and its `README.md` §5 Troubleshooting; this file is a
+  summary.
 - **Reference app:** `~/Work/Repos/momo/mini-app/mini-app-vaynhanh-migration` (`vn.momo.vaynhanh`) runs in
   **local mode**: the package is a devDependency and `yarn sim` serves it. Branch
   `vn.momo.vaynhanh/feat/web-simulator` holds a fully migrated copy.
@@ -24,7 +27,7 @@ You start a mini-app's web simulator, drive it in a browser, and report what the
 | has `__mocks__/simulator.config.js` and a `web` script (fully migrated) | `npm run web` |
 | `node_modules/@fs-frontend-kits/lending-web-mf-migration` exists | `yarn sim` |
 | neither | `npx @fs-frontend-kits/lending-web-mf-migration@latest local` (writes nothing to the repo) |
-| testing an unpublished fix in frontend-kits | `node ~/Work/Repos/momo/library/frontend-kits/packages/lending-web-mf-migration/bin/sim.js --target <app>` |
+| the user's own way / an unpublished fix in frontend-kits (default for the user) | `node ~/Work/Repos/momo/library/frontend-kits/packages/web-sim-ui/bin/sim.js --target <app>` (alias `sim_local`; the old package's `bin/sim.js` = `sim_local_old`) |
 
 Flags pass through: `--feature-code <code>` (the app.json default is usually wrong — vaynhanh uses
 `finance_lending_amber`), `--web-port <n>` (default 3000).
@@ -81,8 +84,10 @@ Use the Playwright MCP tools (`mcp__plugin_everything-claude-code_playwright__br
   examples `{ id, apiKey: <processName>, responseRaw: <flat body> }`, flows keyed
   `<apiDescription>@@<apiKey>[@@<serviceId>]`; `responseRaw` must be JSON-serialisable.
 - **Scaffolding** (shims, aliases, debug panel): never patch `node_modules/.cache/lending-web-sim` — it is
-  regenerated. Fix it in `frontend-kits/packages/lending-web-mf-migration/templates/`, verify with the
-  `bin/sim.js --target` command above, and tell the user a package release is needed.
+  regenerated. Fix it in `frontend-kits/packages/web-sim-ui/runtime/` AND the same file in
+  `frontend-kits/packages/lending-web-mf-migration/templates/` (both copies must stay identical until the old
+  package is retired), verify with the web-sim-ui `bin/sim.js --target` command above, and tell the user a package
+  release is needed.
 - **App source** (`src/`): only when the bug is in the app itself, and say so explicitly — web must not need app
   changes.
 

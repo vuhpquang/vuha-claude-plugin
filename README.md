@@ -26,7 +26,7 @@ Marketplace chứa plugin Claude Code của Vu Ha: **mods** (giao diện và hoo
 | --- | --- | --- |
 | agent | `vuha-toolkit:jira-ops` | Thao tác Jira hàng loạt (chuyển, clone, sửa description/point, liệt kê) qua `fs-mobile-mcp`, trả về bảng gọn thay vì JSON. Việc cần quyết định (break sub-task, chọn story cha) thì chỉ trả nháp. |
 | agent | `vuha-toolkit:lib-consumer-impact` | Chỉ đọc: một thay đổi ở fs-kits / miniapp-platform / frontend-kits ảnh hưởng mini-app nào, dòng nào, có breaking không, cần sửa gì. |
-| agent | `vuha-toolkit:miniapp-web` | Chạy mini-app trên web bằng `@fs-frontend-kits/lending-web-mf-migration` (`yarn sim` / `npm run web` / `npx … local`), mở bằng Playwright, chụp màn hình, đọc console và API log, chẩn đoán lỗi. |
+| agent | `vuha-toolkit:miniapp-web` | Chạy mini-app trên web bằng simulator `@fs-frontend-kits/web-sim-ui` (`sim_local` / `yarn sim` / `npm run web` / `npx … local`; gói cũ `lending-web-mf-migration` làm backup), mở bằng Playwright, chụp màn hình, đọc console và API log, chẩn đoán lỗi. |
 | skill | `/standup [YYYY-MM-DD]` | Báo cáo daily từ commit (mọi repo trong `~/Work/Repos`), MR GitLab và ticket Jira của ngày làm việc trước. |
 | skill | `/release-notes [from] [to]` | Gom commit từ tag gần nhất thành release note (tính năng, sửa lỗi, breaking, nội bộ). |
 | skill | `/download-music <bài / album / link>` | Hỏi nguồn **YouTube** hay **Soulseek**. YouTube: hỏi link nếu chưa có, tải audio m4a bằng `yt-dlp` vào `~/Music/YouTube`. Soulseek: tìm qua MCP `soulseek` (slskd), chọn đúng version và chất lượng thật (lossless thật > MP3 320 > YouTube rip đội lốt FLAC, peer còn slot trống), tải và chờ xong. Xong thì đưa link bấm được mở thư mục trong Finder. |
