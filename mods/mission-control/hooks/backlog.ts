@@ -176,9 +176,13 @@ export const columnsOf = ({ statuses, tasks }: Backlog): Column[] => {
   return all.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind))
 }
 
-// Names the task by its place alone: its title is the file's words, not the person's.
-export const startPrompt = (task: Task) =>
-  `Làm task ${task.id} trong file "${task.path}". Đọc file đó trước, chuyển trạng thái sang đang làm, xong thì đánh dấu hoàn thành.`
+// Names the task by its checked id and folder, or its line in a checklist: the
+// title and the file's name are the repository's words, not the person's.
+export const startPrompt = ({ id, path }: Task) => {
+  const place = id.startsWith('#') ? path : `${path.slice(0, path.lastIndexOf('/'))}/`
+
+  return `Làm task ${id} trong ${place}. Đọc task đó trước, chuyển trạng thái sang đang làm, xong thì đánh dấu hoàn thành.`
+}
 
 export const addPrompt = ({ source }: Backlog) =>
   source === ''
