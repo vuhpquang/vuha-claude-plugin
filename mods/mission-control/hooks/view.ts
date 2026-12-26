@@ -5,7 +5,7 @@ import { alertsOf } from './agents'
 import type { Alert, Limits } from './agents'
 import { addPrompt, columnsOf, startPrompt } from './backlog'
 import { elapsed, flow, flowList, ICON, sequence, sequenceList, timeline, TONE } from './diagrams'
-import { bar, clip, clipSegs, day, duration, flat, hour, line, pad, seg, segsWidth, tokens, width, wrap } from './format'
+import { bar, clip, clipSegs, day, duration, flat, hour, line, moving, pad, seg, segsWidth, tokens, width, wrap } from './format'
 import type { Seg, Tone } from './format'
 import { progress } from './plan'
 import { summarize } from './runs'
@@ -44,15 +44,15 @@ export type Row = Item[]
 
 export const WIDE = 72
 
-export const TABS: readonly { id: Tab; label: string }[] = [
-  { id: 'overview', label: 'Overview' },
-  { id: 'plan', label: 'Plan' },
-  { id: 'workspace', label: 'Workspace' },
-  { id: 'history', label: 'History' },
-  { id: 'skills', label: 'Skills' },
-  { id: 'workflow', label: 'Workflow' },
-  { id: 'agents', label: 'Agents' },
-  { id: 'rules', label: 'Rules' },
+export const TABS: readonly { id: Tab; label: string; letter: string }[] = [
+  { id: 'overview', label: 'Overview', letter: 'O' },
+  { id: 'plan', label: 'Plan', letter: 'P' },
+  { id: 'workspace', label: 'Workspace', letter: 'W' },
+  { id: 'history', label: 'History', letter: 'H' },
+  { id: 'skills', label: 'Skills', letter: 'S' },
+  { id: 'workflow', label: 'Workflow', letter: 'F' },
+  { id: 'agents', label: 'Agents', letter: 'A' },
+  { id: 'rules', label: 'Rules', letter: 'R' },
 ]
 
 const text = (segs: Seg[]): Row => [{ segs }]
@@ -80,12 +80,12 @@ const withButton = (left: Seg[], one: Item, columns: number): Row => {
 }
 
 // The heading sits in its own rule: `Chat ─────────── 3 gần nhất`.
-const section = (title: string, right: string, columns: number, rows: Row[], tone: Tone = 'dim'): Row[] => {
+const section = (title: string, right: string, columns: number, rows: Row[], tone: Tone = 'dim', isMoving = false): Row[] => {
   const end = right === '' ? '' : ` ${clip(right, Math.floor(columns / 2))}`
   const name = clip(title, columns - width(end) - 4)
 
   return [
-    text([seg(name, tone === 'warn' ? 'warn' : 'info', true), seg(` ${'─'.repeat(Math.max(0, columns - width(name) - width(end) - 1))}`, 'dim'), seg(end, tone)]),
+    text([seg(name, tone === 'warn' ? 'warn' : 'info', true), seg(' '), moving(seg('─'.repeat(Math.max(0, columns - width(name) - width(end) - 1)), 'dim'), isMoving ? 'forth' : undefined), seg(end, tone)]),
     ...rows,
     blank,
   ]
@@ -131,7 +131,7 @@ const header = (model: Model, columns: number): Row[] => {
   const active = activeRepo(model)
   const elsewhere = active === undefined || active.isHome ? '' : `→ ${[active.name, active.branch].filter(Boolean).join(' · ')}`
   const branch = home === undefined || home.branch === '' ? '' : `⑂ ${home.branch}`
-  const icon = session.isWorking ? seg('◐ ', 'run') : seg('○ ', 'dim')
+  const icon = isLive(model) ? seg('◐ ', 'run') : seg('○ ', 'dim')
   const isOneLine = width(name) + width(branch) + 3 <= columns
   const diff = home === undefined || home.branch === '' ? [] : diffOf(home)
   const folder = shortPath(session.cwd, columns - segsWidth(diff) - 3)
@@ -147,25 +147,24 @@ const header = (model: Model, columns: number): Row[] => {
 }
 
 // Buttons two rows tall: half a row of their colour above the words and below.
-// Room running short takes the digits first, then the names of the closed tabs.
+// Where the names do not fit, a closed tab keeps its letter.
 const tabs = (model: Model, columns: number): Row[] => {
   const hasAlert = alerts(model).length > 0
   const { tab } = model.view
   const mark = (id: Tab) => (id === 'agents' && hasAlert && id !== tab ? '!' : '')
   const forms = [
-    TABS.map(({ id, label }, index) => `${index + 1} ${label}${mark(id)}`),
     TABS.map(({ id, label }) => `${label}${mark(id)}`),
-    TABS.map(({ id, label }, index) => (id === tab ? label : `${index + 1}${mark(id)}`)),
+    TABS.map(({ id, label, letter }) => (id === tab ? label : `${letter}${mark(id)}`)),
   ]
   const words = forms.find(all => all.reduce((sum, one) => sum + width(one) + 2, 0) <= columns)
   if (words === undefined) {
-    return [TABS.flatMap(({ id }, index): Item[] => [
-      { segs: [seg(`${index + 1}${mark(id)}`, id === tab ? 'run' : mark(id) === '' ? 'dim' : 'warn', id === tab)], action: { kind: 'view', patch: { tab: id } }, key: `tab-${id}` },
+    return [TABS.flatMap(({ id, letter }): Item[] => [
+      { segs: [seg(`${letter}${mark(id)}`, id === tab ? 'run' : mark(id) === '' ? 'dim' : 'warn', id === tab)], action: { kind: 'view', patch: { tab: id } }, key: `tab-${id}` },
       { segs: [seg(' ')] },
     ])]
   }
   const edge = (left: string, middle: string, right: string): Row => [
-    { segs: TABS.map(({ id }, index): Seg => ({ text: `${left}${middle.repeat(width(words[index] ?? ''))}${right}`, tone: 'normal', chip: { isOn: id === tab, isEdge: true } })) },
+    { segs: TABS.map(({ id }, index): Seg => ({ text: `${left}${middle.repeat(width(words[index] ?? ''))}${right}`, tone: 'normal', chip: { isOn: id === tab, isEdge: true, scope: `tab-${id}` } })) },
   ]
 
   return [
@@ -203,13 +202,13 @@ const planSection = (model: Model, columns: number, isShort: boolean): Row[] => 
   const rest = total - shown.length
 
   return section(plan.goal === null ? 'Plan' : `Plan: ${plan.goal}`, `${done}/${total}`, columns, [
-    ...(isShort ? [] : [text([seg(bar(done, total, Math.min(40, columns)), 'info')])]),
+    ...(isShort ? [] : [text([moving(seg(bar(done, total, Math.min(40, columns)), 'info'), done < total ? 'shine' : undefined)])]),
     ...shown.flatMap(one => [
       planRow(one, columns),
       ...(isShort || one.note === undefined ? [] : wrap(one.note, columns - 2).map(words => text([seg(`  ${words}`, 'dim')]))),
     ]),
     ...(rest > 0 ? [press([seg(`  +${rest} bước`, 'dim')], columns, { kind: 'view', patch: { tab: 'plan' } }, 'plan-more')] : []),
-  ])
+  ], 'dim', current !== null)
 }
 
 const taskRows = (task: Task, isOpen: boolean, icon: Seg, columns: number): Row[] => {
@@ -256,7 +255,7 @@ const planTab = (model: Model, columns: number): Row[] => {
         : [
             ...board.flatMap(({ status, kind, tasks }): Row[] => {
               if (tasks.length === 0) return []
-              const icon = kind === 'done' ? seg('✓ ', 'ok') : kind === 'active' ? seg('◐ ', 'run') : seg('○ ', 'dim')
+              const icon = kind === 'done' ? seg('✓ ', 'ok') : kind === 'active' ? seg('● ', 'run') : seg('○ ', 'dim')
               const isFolded = kind === 'done' && !view.isDoneShown
               const title = line([seg(status, kind === 'active' ? 'run' : 'dim', true)], columns, [seg(`${tasks.length}${kind === 'done' ? (isFolded ? ' ▸' : ' ▾') : ''}`, 'dim')])
               const shown = isFolded ? [] : tasks.slice(0, 40)
@@ -316,6 +315,8 @@ const overview = (model: Model, columns: number): Row[] => {
       running.length > 0
         ? running
         : [text(line([seg(model.session.isWorking ? '◐ ' : '○ ', model.session.isWorking ? 'run' : 'dim'), seg(model.session.isWorking ? 'Claude đang làm, chưa gọi skill, workflow hay agent' : 'Đang rảnh', 'dim')], columns))],
+      'dim',
+      model.session.isWorking || running.length > 0,
     ),
     // One repo alone is in the header already.
     ...(model.repos.length > 1 || model.files.length > 0
@@ -323,7 +324,7 @@ const overview = (model: Model, columns: number): Row[] => {
           ...(model.repos.length > 1 ? orderRepos(model.repos).slice(0, 4) : []).map(({ repo }) =>
             press(
               line(
-                [seg(repo.edits > 0 ? '◐ ' : '○ ', repo.edits > 0 ? 'run' : 'dim'), seg(isWide ? pad(repo.name, 24) : repo.name), ...(isWide ? [seg(` ${repo.branch}`, 'info')] : [])],
+                [seg(repo.edits > 0 ? '● ' : '○ ', repo.edits > 0 ? 'run' : 'dim'), seg(isWide ? pad(repo.name, 24) : repo.name), ...(isWide ? [seg(` ${repo.branch}`, 'info')] : [])],
                 columns,
                 diffOf(repo),
               ),
@@ -358,7 +359,7 @@ const overview = (model: Model, columns: number): Row[] => {
           columns,
           tasks.slice(0, 3).map(({ task, isActive }) =>
             press(
-              line([seg(isActive ? '◐ ' : '○ ', isActive ? 'run' : 'dim'), ...(isWide ? [seg(pad(task.id, 10), 'dim')] : []), seg(task.title)], columns, task.priority === 'high' ? [seg('high', 'warn')] : []),
+              line([seg(isActive ? '● ' : '○ ', isActive ? 'run' : 'dim'), ...(isWide ? [seg(pad(task.id, 10), 'dim')] : []), seg(task.title)], columns, task.priority === 'high' ? [seg('high', 'warn')] : []),
               columns,
               { kind: 'view', patch: { tab: 'plan', task: task.id } },
               `next-${task.id}`,
@@ -429,7 +430,7 @@ const workspace = (model: Model, columns: number): Row[] => {
     return [
       text(
         line(
-          [seg(`${indent}${isActive ? '◐' : '○'} `, isActive ? 'run' : 'dim'), seg(repo.name, 'normal', !isNested)],
+          [seg(`${indent}${isActive ? '●' : '○'} `, isActive ? 'run' : 'dim'), seg(repo.name, 'normal', !isNested)],
           columns,
           isWide ? [seg(clip(repo.branch, 34), 'info')] : [],
         ),
@@ -561,7 +562,7 @@ const skillsTab = (model: Model, columns: number): Row[] => {
     const { done, total } = stepOf(skill)
     const count = total > 0 ? countOf(skill) : elapsed(skill, model.now)
     const right = [
-      ...(isWide && hasReports(skill) ? [seg(bar(done, total, 10), TONE[skill.status]), seg('  ')] : []),
+      ...(isWide && hasReports(skill) ? [moving(seg(bar(done, total, 10), TONE[skill.status]), skill.status === 'running' ? 'shine' : undefined), seg('  ')] : []),
       seg(pad(count, 7, 'left')),
       seg(isOpen ? ' ▾' : ' ▸', 'dim'),
     ]
@@ -593,7 +594,7 @@ const skillsTab = (model: Model, columns: number): Row[] => {
   const set = model.skills.at(-1)?.set ?? ''
 
   return [
-    ...section(set === '' ? 'Skills' : `Skill set: ${set}`, `${model.skills.length}/${all.length}`, columns, rows),
+    ...section(set === '' ? 'Skills' : `Skill set: ${set}`, `${model.skills.length}/${all.length}`, columns, rows, 'dim', skill !== undefined),
     ...(current === null
       ? []
       : section('Current step', `${index + 1}/${total} · ${elapsed(current, model.now)}`, columns, [
@@ -620,7 +621,7 @@ const workflowTab = (model: Model, columns: number): Row[] => {
     const cells = (draw: (phase: (typeof phases)[number]) => Seg) =>
       text(group.flatMap((phase, index) => [...(index === 0 ? [] : [seg(' ')]), { ...draw(phase), text: pad(draw(phase).text, size) }]))
     strips.push(
-      cells(phase => seg('━'.repeat(size), TONE[phase.status])),
+      cells(phase => moving(seg('━'.repeat(size), TONE[phase.status]), phase.status === 'running' ? 'forth' : undefined)),
       cells(phase => seg(`${ICON[phase.status]} ${phase.isInferred ? '≈ ' : ''}${phase.name}`, 'normal', true)),
       cells(phase => seg(phase.total === 0 ? phase.status : `${phase.done}/${phase.total} · ${elapsed(phase, model.now)}`, 'dim')),
     )
@@ -641,7 +642,7 @@ const workflowTab = (model: Model, columns: number): Row[] => {
     ...section(run.name, `${run.id.startsWith('wf_') ? `${run.id} · ` : ''}${elapsed(run, model.now)}`, columns, [
       ...strips,
       ...wrap(`${where} · ${run.agents.length - live} agent done · ${live} running`, columns).map(one => text([seg(one)])),
-    ]),
+    ], 'dim', run.status === 'running'),
     switcher([['timeline', 'Timeline'], ['flow', 'Flow'], ['sequence', 'Sequence']] as const, diagram, id => ({ diagram: id })),
     blank,
     ...drawn.map(text),
@@ -675,7 +676,7 @@ const agentsTab = (model: Model, columns: number): Row[] => {
 
   return [
     ...(main === undefined ? [] : section('Main', '', columns, [text(line([seg('! ', 'warn'), seg(main.kind, 'warn', true), seg(` ${main.text}`)], columns))])),
-    ...section('Running agents', `${live.length} running · ${over.length} done`, columns, rows.length > 0 ? rows.slice(0, -1) : note('Không có agent nào đang chạy.', columns)),
+    ...section('Running agents', `${live.length} running · ${over.length} done`, columns, rows.length > 0 ? rows.slice(0, -1) : note('Không có agent nào đang chạy.', columns), 'dim', live.length > 0),
     ...(over.length > 0
       ? section(
           'Completed',
@@ -753,6 +754,9 @@ const planStep = (model: Model) => {
 
   return current === null ? null : { title: current.title, done, total }
 }
+
+// Something is going on, so what stands for it may move; at rest nothing does.
+export const isLive = (model: Model) => model.session.isWorking || hasNews(model)
 
 export const hasNews = (model: Model) =>
   runningSkill(model) !== undefined || model.workflows.some(one => one.status === 'running') || runningAgents(model).length > 0 || alerts(model).length > 0

@@ -4,13 +4,14 @@ import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 import type { Message, OtherSession, Repo, Rule, Run, RunKind, Task } from '../types'
 import { addAgent, callEnded, callStarted, callText, endAgent, errorKeyOf, MAIN, newAgent, openCalls, patchAgent } from './agents'
 import { CHECKLISTS, compareIds, DEFAULT_STATUSES, EMPTY_BACKLOG, MAX_TASKS, parseChecklist, parseConfig, parseTask } from './backlog'
-import { clip, flat } from './format'
+import { clip, flat, segsWidth } from './format'
 import type { Seg, Tone } from './format'
+import { moves } from './motion'
 import { configuredHooks, EMPTY_SESSION, EMPTY_VIEW, hooksOf, isReview, promptText, rulePlaces, shortPath } from './observe'
 import { parsePlan, PLAN_INPUT_SCHEMA, PLAN_TOOL_DESCRIPTION, PLAN_TOOL_NAME, summary } from './plan'
 import { addRuns, readRuns, RUNS_KEY } from './runs'
 import { fillSkill, finishSkills, INPUT_SCHEMA, parseReport, reportStep, settleSkills, skillPlaces, startSkill, stepOf, TOOL_DESCRIPTION, TOOL_NAME, typedSkill } from './skills'
-import { alerts, bandLine, bodyRows, hasNews, headRows, TABS } from './view'
+import { alerts, bandLine, bodyRows, hasNews, isLive, headRows, TABS } from './view'
 import type { Action, Model, Row } from './view'
 import { addWorkflowAgent, applyJournal, endWorkflow, endWorkflowAgent, nameWorkflow, startWorkflow } from './workflow'
 import { addFile, bringsPrograms, CONFIG_KEYS, folderOf, GIT_ENV, gitIn, newRepo, parseShortstat, parseStatus, touchesOf, upsertRepo } from './workspace'
@@ -47,13 +48,26 @@ const COLOR: Record<Tone, string | undefined> = {
 }
 
 // The buttons' own colours, words and all, so they read the same on any theme.
-const CHIP = { on: { fill: '#ae87f1', ink: '#24252f' }, off: { fill: '#3c3e4f', ink: '#f7f7f1' } } as const
+const CHIP = { on: { fill: '#ae87f1', hot: '#c4a6f7', ink: '#24252f' }, off: { fill: '#3c3e4f', hot: '#565a75', ink: '#f7f7f1' } } as const
+const LIT = '#d9c4ff'
 
 const paintOf = ({ tone, chip }: Seg) => {
-  if (chip === undefined) return { color: COLOR[tone] }
+  const color = COLOR[tone]
+  if (chip === undefined) return color === undefined ? {} : { color }
   const { fill, ink } = chip.isOn ? CHIP.on : CHIP.off
 
-  return chip.isEdge ? { color: fill } : { color: tone === 'normal' ? ink : COLOR[tone], backgroundColor: fill }
+  return chip.isEdge ? { color: fill } : { color: (tone === 'normal' ? ink : color) ?? ink, backgroundColor: fill }
+}
+
+// Under the pointer a button grows lighter. Left alone the terminal swaps its
+// words and ground, which turns the half-cell edges inside out.
+const hoverOf = ({ chip }: Seg, scope: string | undefined) => {
+  const group = scope ?? chip?.scope
+  if (group === undefined) return {}
+  if (chip === undefined) return { hover: { scope: group, inverse: false, backgroundColor: 'userMessageBackground' } }
+  const { hot } = chip.isOn ? CHIP.on : CHIP.off
+
+  return { hover: { scope: group, inverse: false, ...(chip.isEdge ? { color: hot } : { backgroundColor: hot }) } }
 }
 
 const numberOr = (value: unknown, fallback: number) => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : fallback)
@@ -71,7 +85,7 @@ const quietly = async (work: () => Promise<unknown>) => {
 }
 
 // Set from the options as the module registers.
-const config = { showBand: true, reviewLines: 300, limits: { stalledMs: 120000, stalledShellMs: 600000, retryCount: 3 } }
+const config = { showBand: true, motion: true, reviewLines: 300, limits: { stalledMs: 120000, stalledShellMs: 600000, retryCount: 3 } }
 
 // Bookkeeping a reload may lose: the state above is what is drawn.
 const calls = new Map<string, { agentId: string; tool: string }>()
@@ -461,6 +475,7 @@ const said = (text: string) => ({ result: text, text })
 
 export const register: Register = (on, options) => {
   config.showBand = options.showBand !== false
+  config.motion = options.motion !== false
   config.reviewLines = numberOr(options.reviewLines, 300)
   config.limits = {
     stalledMs: numberOr(options.stalledSeconds, 120) * 1000,
@@ -727,12 +742,12 @@ export const register: Register = (on, options) => {
     await update($, now, () => at)
     const opened = await $.ui.open({ id: PANE, title: 'Mission Control', focus: true })
 
-    return { text: opened.isPlaced ? 'Mission Control open. Phím 1-8 đổi tab, Esc về ô nhập.' : `Pane chưa hiện được: ${opened.reason}` }
+    return { text: opened.isPlaced ? 'Mission Control open. Phím O P W H S F A R (hoặc 1-8) đổi tab, Esc về ô nhập.' : `Pane chưa hiện được: ${opened.reason}` }
   })
 
   // A Button's own `hotkey` would draw its digit a second time.
-  on('ui.key', { component: 'Pane', requestId: PANE, key: ['1', '2', '3', '4', '5', '6', '7', '8'] }, async ($, e, next) => {
-    const tab = TABS[Number(e.key) - 1]
+  on('ui.key', { component: 'Pane', requestId: PANE, key: ['1', '2', '3', '4', '5', '6', '7', '8', 'o', 'p', 'w', 'h', 's', 'f', 'a', 'r'] }, async ($, e, next) => {
+    const tab = TABS[Number(e.key) - 1] ?? TABS.find(one => one.letter.toLowerCase() === e.key)
     if (tab === undefined) return next(e)
     await act($, { kind: 'view', patch: { tab: tab.id } })
 
@@ -744,18 +759,21 @@ export const register: Register = (on, options) => {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const below = await next(e)
     if (!config.showBand || e.props.hasSurvey || (await isShown($))) return below
-    const segs = bandLine(await model($), Math.max(20, (e.props.bodyColumns ?? 80) - 2))
+    const state = await model($)
+    const segs = bandLine(state, Math.max(20, (e.props.bodyColumns ?? 80) - 2))
     if (segs === null) return below
-    const { Box, Text } = $.ui.resolve(e)
+    const elements = $.ui.resolve(e)
+    const { Box, Text } = elements
+    // The mobile apps draw no Client.
+    const Client = 'Client' in elements ? elements.Client : null
+    const isMoving = Client !== null && config.motion && isLive(state) && segs.some(moves)
 
     return (
       <Box flexDirection="column">
         <Box paddingX={1}>
-          <Text wrap="truncate-end">
-            {segs.map(one => (
-              <Text color={COLOR[one.tone]} dimColor={one.tone === 'dim'} bold={one.isBold ?? false}>{one.text}</Text>
-            ))}
-          </Text>
+          {isMoving && Client !== null
+            ? <Client key="band" module="./moving.tsx" height={1} props={{ segs: segs.map(one => ({ ...one, paint: paintOf(one) })), lit: LIT }} />
+            : <Text wrap="truncate-end">{segs.map(one => <Text {...paintOf(one)} dimColor={one.tone === 'dim'} bold={one.isBold ?? false}>{one.text}</Text>)}</Text>}
         </Box>
         {below}
       </Box>
@@ -763,30 +781,56 @@ export const register: Register = (on, options) => {
   }).catch(($, e, next) => next(e))
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Button, Text } = $.ui.resolve(e)
+    const elements = $.ui.resolve(e)
+    const { Box, Button, Text } = elements
+    const Client = 'Client' in elements ? elements.Client : null
     const columns = e.props.bodyColumns
     const state = await model($)
+    const canMove = Client !== null && config.motion && isLive(state)
 
-    const paint = (segs: readonly Seg[]): RenderChildren =>
+    const paint = (segs: readonly Seg[], scope?: string): RenderChildren =>
       segs.map(one => (
-        <Text {...paintOf(one)} dimColor={one.tone === 'dim'} bold={one.isBold ?? false}>{one.text}</Text>
+        <Text {...paintOf(one)} {...hoverOf(one, scope)} dimColor={one.tone === 'dim'} bold={one.isBold ?? false}>{one.text}</Text>
       ))
-    const draw = (row: Row) => (
-      <Box flexDirection="row" height={1} flexShrink={0}>
-        {row.map(item => {
-          const { action } = item
-          if (action === undefined) return <Box flexShrink={0}><Text wrap="truncate-end">{paint(item.segs)}</Text></Box>
-          const key = item.key ?? ''
+    // Only the pieces that move are drawn apart; the words between them stay as they are.
+    const pieces = (segs: readonly Seg[], key: string): RenderChildren => {
+      const runs: Seg[][] = []
+      for (const one of segs) {
+        const last = runs.at(-1)
+        if (last?.[0] !== undefined && (!canMove || moves(last[0]) === moves(one))) last.push(one)
+        else runs.push([one])
+      }
 
-          return <Button key={key} plain onPress={() => act($, action)}>{paint(item.segs)}</Button>
+      return runs.map((run, index) =>
+        canMove && Client !== null && run.some(moves) ? (
+          <Client key={`move-${key}-${index}`} module="./moving.tsx" width={segsWidth(run)} height={1} props={{ segs: run.map(one => ({ ...one, paint: paintOf(one) })), lit: LIT }} />
+        ) : (
+          <Box flexShrink={0}><Text wrap="truncate-end">{paint(run)}</Text></Box>
+        ),
+      )
+    }
+    const draw = (part: string) => (row: Row, y: number) => (
+      <Box flexDirection="row" height={1} flexShrink={0}>
+        {row.map((item, x) => {
+          const { action } = item
+          if (action === undefined) return pieces(item.segs, `${part}-${y}-${x}`)
+          const key = item.key ?? ''
+          // A button holds no moving part: the mark at its start stands before it.
+          const [first] = item.segs
+          const isMarked = canMove && first !== undefined && moves(first)
+
+          return [
+            ...(isMarked ? [pieces([first], `${part}-${y}-${x}`)] : []),
+            <Button key={key} plain hover={{ scope: key, inverse: false }} onPress={() => act($, action)}>{paint(isMarked ? item.segs.slice(1) : item.segs, key)}</Button>,
+          ]
         })}
       </Box>
     )
 
     return (
       <Box flexDirection="column" width={columns}>
-        <Box flexDirection="column" flexShrink={0}>{headRows(state, columns).map(draw)}</Box>
-        <Box flexDirection="column" overflowY="scroll">{bodyRows(state, columns).map(draw)}</Box>
+        <Box flexDirection="column" flexShrink={0}>{headRows(state, columns).map(draw('head'))}</Box>
+        <Box flexDirection="column" overflowY="scroll">{bodyRows(state, columns).map(draw('body'))}</Box>
       </Box>
     )
   })

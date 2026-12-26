@@ -1,6 +1,6 @@
 import type { Status, Workflow, WorkflowAgent } from '../types'
-import { clip, duration, line, pad, seg, width } from './format'
-import type { Seg, Tone } from './format'
+import { clip, duration, line, moving, pad, seg, width } from './format'
+import type { Motion, Seg, Tone } from './format'
 import { phaseStats } from './workflow'
 import type { PhaseStat } from './workflow'
 
@@ -15,13 +15,13 @@ export type Flags = ReadonlyMap<string, string>
 
 // Cells to draw lines and labels on, read back as rows.
 class Canvas {
-  private readonly rows: { char: string; tone: Tone; isBold: boolean }[][] = []
+  private readonly rows: { char: string; tone: Tone; isBold: boolean; motion: Motion | undefined }[][] = []
 
   constructor(private readonly columns: number) {}
 
-  put(x: number, y: number, text: string, tone: Tone = 'normal', isBold = false) {
+  put(x: number, y: number, text: string, tone: Tone = 'normal', isBold = false, motion?: Motion) {
     while (this.rows.length <= y) {
-      this.rows.push(Array.from({ length: this.columns }, () => ({ char: ' ', tone: 'normal' as Tone, isBold: false })))
+      this.rows.push(Array.from({ length: this.columns }, () => ({ char: ' ', tone: 'normal' as Tone, isBold: false, motion: undefined })))
     }
     let at = x
     for (const char of text) {
@@ -30,8 +30,8 @@ class Canvas {
       if (at >= 0 && at + cells <= this.columns) {
         const row = this.rows[y]
         if (row !== undefined) {
-          row[at] = { char, tone, isBold }
-          if (cells === 2) row[at + 1] = { char: '', tone, isBold }
+          row[at] = { char, tone, isBold, motion }
+          if (cells === 2) row[at + 1] = { char: '', tone, isBold, motion }
         }
       }
       at += cells
@@ -57,12 +57,12 @@ class Canvas {
   }
 
   segs(): Seg[][] {
-    return this.rows.map(row => {
+    return this.rows.map((row, y) => {
       const out: Seg[] = []
       for (const one of row) {
         const last = out.at(-1)
-        if (last !== undefined && last.tone === one.tone && (last.isBold ?? false) === one.isBold) last.text += one.char
-        else out.push(seg(one.char, one.tone, one.isBold))
+        if (last !== undefined && last.tone === one.tone && (last.isBold ?? false) === one.isBold && last.motion === one.motion) last.text += one.char
+        else out.push(moving(seg(one.char, one.tone, one.isBold), one.motion, y))
       }
 
       return out
@@ -115,7 +115,7 @@ export const timeline = (run: Workflow, flags: Flags, now: number, columns: numb
       [
         seg(`${icon} `, tone),
         seg(`${pad(name, names)} `, isStarted ? 'normal' : 'dim', isBold),
-        ...(isStarted ? [seg('·'.repeat(start), 'dim'), seg('█'.repeat(end - start), tone), seg('·'.repeat(track - end), 'dim')] : [seg('·'.repeat(track), 'dim')]),
+        ...(isStarted ? [seg('·'.repeat(start), 'dim'), moving(seg('█'.repeat(end - start), tone), tone === 'run' ? 'shine' : undefined), seg('·'.repeat(track - end), 'dim')] : [seg('·'.repeat(track), 'dim')]),
       ],
       columns,
       [seg(pad(elapsed(one, now), 6, 'left'), 'dim')],
@@ -148,8 +148,9 @@ export const flow = (run: Workflow, flags: Flags, now: number, columns: number):
   const left = middle - box / 2
   let y = 0
   const arrow = (tone: Tone) => {
-    canvas.put(middle, y, '│', tone)
-    canvas.put(middle, y + 1, '▼', tone)
+    const motion = tone === 'run' ? 'down' : undefined
+    canvas.put(middle, y, '│', tone, false, motion)
+    canvas.put(middle, y + 1, '▼', tone, false, motion)
     y += 2
   }
   canvas.box(left, y, box, 'main', `Workflow(${run.name})`, 'ok')
@@ -174,11 +175,11 @@ export const flow = (run: Workflow, flags: Flags, now: number, columns: number):
         const isMiddle = x === middle
         const [startCorner, endCorner, branch, stem] = top ? ['╭', '╮', '┬', '┴'] : ['╰', '╯', '┴', '┬']
         const char = isChild && isMiddle ? (first === last ? '│' : '┼') : isMiddle ? stem : isChild ? (x === first ? startCorner : x === last ? endCorner : branch) : '─'
-        canvas.put(x, row, char, top ? tone : 'dim')
+        canvas.put(x, row, char, top ? tone : 'dim', false, !top ? undefined : x < middle ? 'back' : 'forth')
       }
     }
     across(true, y)
-    for (const x of centers) canvas.put(x, y + 1, '▼', tone)
+    for (const x of centers) canvas.put(x, y + 1, '▼', tone, false, 'down')
     y += 2
     children.forEach((child, index) => canvas.box(start + index * (size + 1), y, size, child.title, `${child.icon} ${child.note}`, child.tone))
     y += 4
@@ -246,7 +247,7 @@ export const sequence = (run: Workflow, now: number, columns: number): Seg[][] =
     y += 1
     rails()
     const tone = TONE[call.status]
-    canvas.put(start, y, (call.isReturn ? '╌' : '─').repeat(end - start + 1), tone)
+    canvas.put(start, y, (call.isReturn ? '╌' : '─').repeat(end - start + 1), tone, false, call.status !== 'running' ? undefined : to > from ? 'forth' : 'back')
     canvas.put(to > from ? end : start, y, to > from ? '▶' : '◀', tone)
     y += 1
   }
@@ -271,7 +272,7 @@ export const flowList = (run: Workflow, flags: Flags, now: number, columns: numb
   return [
     ...block('main', 'Workflow', 'ok'),
     ...phaseStats(run).flatMap(phase => [
-      [seg('  │', TONE[phase.status])],
+      [moving(seg('  │', TONE[phase.status]), phase.status === 'running' ? 'down' : undefined)],
       ...block(
         `${ICON[phase.status]} ${phase.isInferred ? '≈ ' : ''}${phase.name}`,
         phase.total === 0 ? phase.status : `${phase.status === 'running' ? `${phase.done}/` : ''}${phase.total} · ${elapsed(phase, now)}`,

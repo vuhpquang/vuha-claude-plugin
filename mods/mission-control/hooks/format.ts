@@ -5,9 +5,14 @@ export type Tone = 'normal' | 'dim' | 'run' | 'ok' | 'warn' | 'bad' | 'info'
 
 // Part of a button: its words on the button's colour, or its edge, a block
 // character drawn in that colour.
-export type Chip = { isOn: boolean; isEdge: boolean }
+// `scope` names the button that lights it under the pointer.
+export type Chip = { isOn: boolean; isEdge: boolean; scope?: string }
 
-export type Seg = { text: string; tone: Tone; isBold?: boolean; chip?: Chip }
+// How a piece moves while work goes on: a packet along a line, forth or back, a
+// packet down a stem, a gleam over a bar.
+export type Motion = 'forth' | 'back' | 'down' | 'shine'
+
+export type Seg = { text: string; tone: Tone; isBold?: boolean; chip?: Chip; motion?: Motion; row?: number; isLit?: boolean }
 
 // Control characters, and the marks that turn a row's direction: a file's words
 // could use them to steer the terminal or to show other than what they say.
@@ -145,3 +150,5 @@ export const bar = (done: number, total: number, columns: number) => {
 
   return '█'.repeat(filled) + '░'.repeat(columns - filled)
 }
+
+export const moving = (one: Seg, motion: Motion | undefined, row = 0): Seg => (motion === undefined ? one : { ...one, motion, ...(motion === 'down' ? { row } : {}) })
