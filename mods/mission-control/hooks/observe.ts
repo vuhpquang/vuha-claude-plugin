@@ -3,7 +3,7 @@ import { clip } from './format'
 
 export const EMPTY_SESSION: Session = { id: '', cwd: '', goal: '', turn: 0, turnStartedAt: 0, isWorking: false, hasReviewed: false }
 
-export const EMPTY_VIEW: View = { tab: 'overview', diagram: 'timeline', history: 'chat', skill: -1, message: -1, task: '', isDoneShown: false }
+export const EMPTY_VIEW: View = { tab: 'overview', diagram: 'timeline', history: 'chat', skill: -1, message: -1, task: '', isDoneShown: false, isExpanded: false }
 
 export const shortPath = (path: string, cwd: string, home: string) => {
   if (cwd !== '' && path.startsWith(`${cwd}/`)) return path.slice(cwd.length + 1)

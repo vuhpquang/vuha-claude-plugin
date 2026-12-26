@@ -4,7 +4,7 @@ import { newAgent } from '../hooks/agents'
 import { EMPTY_BACKLOG } from '../hooks/backlog'
 import { EMPTY_SESSION, EMPTY_VIEW } from '../hooks/observe'
 import { startSkill } from '../hooks/skills'
-import { bandLine, bodyRows, headRows, rowWidth, TABS } from '../hooks/view'
+import { bandLine, bodyRows, expandedRows, headRows, MINI_ROWS, miniRows, rowWidth, TABS } from '../hooks/view'
 import type { Model } from '../hooks/view'
 import { applyJournal, startWorkflow } from '../hooks/workflow'
 import { newRepo } from '../hooks/workspace'
@@ -59,7 +59,7 @@ test('no row of any tab is wider than the pane, and no row breaks a line', () =>
         for (const history of ['chat', 'runs'] as const) {
           const model = full()
           const shown = { ...model, view: { ...model.view, tab: id, diagram, history } }
-          for (const row of [...headRows(shown, columns), ...bodyRows(shown, columns)]) {
+          for (const row of [...headRows(shown, columns), ...expandedRows(shown, columns)]) {
             if (rowWidth(row) > columns) throw new Error(`${id}/${diagram}/${history} at ${columns}: ${rowWidth(row)} cells: ${row.flatMap(one => one.segs.map(part => part.text)).join('')}`)
             expect(row.some(one => one.segs.some(part => part.text.includes('\n')))).toBe(false)
           }
@@ -83,5 +83,17 @@ test('two buttons never share a key', () => {
     const shown = { ...model, view: { ...model.view, tab: id } }
     const keys = [...headRows(shown, 80), ...bodyRows(shown, 80)].flat().flatMap(one => (one.key === undefined ? [] : [one.key]))
     expect(new Set(keys).size).toBe(keys.length)
+  }
+})
+
+test('above the prompt the pane is as many rows whatever goes on, none too wide', () => {
+  const model = full()
+  const quiet: Model = { ...model, agents: [], workflows: [], skills: [], files: [], repos: [], plan: { goal: null, steps: [] }, session: EMPTY_SESSION }
+  for (const columns of [28, 40, 58, 72, 78, 107]) {
+    for (const one of [model, { ...model, agents: [] }, { ...model, agents: [], workflows: [] }, { ...model, agents: [], workflows: [], skills: [] }, quiet]) {
+      const rows = miniRows(one, columns)
+      expect(rows.length).toBe(MINI_ROWS)
+      for (const row of rows) expect(rowWidth(row) <= columns).toBe(true)
+    }
   }
 })

@@ -150,6 +150,8 @@ export type View = {
   task: string
   /** The finished tasks are listed too. */
   isDoneShown: boolean
+  /** Above the prompt the pane is a few lines; true once a tab was opened there. */
+  isExpanded: boolean
 }
 
 export type Session = {

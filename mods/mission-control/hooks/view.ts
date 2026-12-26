@@ -769,6 +769,75 @@ const planStep = (model: Model) => {
 // Something is going on, so what stands for it may move; at rest nothing does.
 export const isLive = (model: Model) => model.session.isWorking || hasNews(model)
 
+// Above the prompt there is room for a glance: where the work is, how far the
+// plan got, what goes on now, and the tabs. Always as many rows, so the prompt
+// does not jump.
+export const MINI_ROWS = 4
+export const EXPANDED_ROWS = 24
+
+const nowLine = (model: Model): { left: Seg[]; right: Seg[] } => {
+  const [alert] = alerts(model)
+  if (alert !== undefined) {
+    const more = alerts(model).length - 1
+
+    return { left: [seg('! ', 'warn', true), seg(`${alert.kind} `, 'warn'), seg(model.agents.find(one => one.id === alert.agentId)?.name ?? '')], right: more > 0 ? [seg(`+${more} alert`, 'warn')] : [] }
+  }
+  const run = model.workflows.findLast(one => one.status === 'running')
+  if (run !== undefined) {
+    const phases = phaseStats(run)
+    const index = phases.findLastIndex(one => one.status === 'running')
+
+    return { left: [seg('◐ ', 'run'), seg('workflow ', 'dim'), seg(phases[index]?.name ?? run.name)], right: [seg(`phase ${Math.max(1, index + 1)}/${phases.length || 1}`, 'dim')] }
+  }
+  const live = runningAgents(model)
+  if (live.length > 0) return { left: [seg('◐ ', 'run'), seg('agent ', 'dim'), seg(live.map(one => one.name).join(', '))], right: [seg(`${live.length} running`, 'dim')] }
+  const skill = runningSkill(model)
+  if (skill !== undefined) {
+    const { index, total } = stepOf(skill)
+
+    return { left: [seg('◐ ', 'run'), seg('skill ', 'dim'), seg(skill.name)], right: total > 0 ? [seg(stepLabel(skill, index, total), 'dim')] : [] }
+  }
+  const [file] = model.files
+  if (file !== undefined) {
+    return { left: [seg(file.isEdit ? 'E ' : 'R ', file.isEdit ? 'warn' : 'info'), seg(file.path.startsWith(`${file.root}/`) ? file.path.slice(file.root.length + 1) : file.path)], right: [seg(hour(file.at), 'dim')] }
+  }
+
+  return { left: [seg('Chưa đụng file nào', 'dim')], right: [] }
+}
+
+export const miniRows = (model: Model, columns: number): Row[] => {
+  const size = Math.max(28, columns)
+  const { session } = model
+  const home = model.repos.find(one => one.isHome)
+  const name = (home?.name ?? session.cwd.split('/').at(-1)) || 'session'
+  const branch = home === undefined || home.branch === '' ? [] : [seg(`  ⑂ ${home.branch}`, 'info')]
+  const { current, done, total } = progress(model.plan.steps)
+  const turn = session.isWorking ? `turn ${session.turn} · ${duration(model.now - session.turnStartedAt)}` : session.turn > 0 ? `idle · ${session.turn} turn` : 'idle'
+  const plan =
+    total === 0
+      ? line([seg('Plan ', 'dim'), seg(session.goal === '' ? 'chưa có' : session.goal, session.goal === '' ? 'dim' : 'normal')], size, [seg(turn, 'dim')])
+      : line([seg('Plan ', 'dim'), moving(seg(bar(done, total, size >= WIDE ? 14 : 8), 'info'), current === null ? undefined : 'shine'), seg(` ${done}/${total} `, 'dim'), seg(current?.title ?? 'xong', current === null ? 'ok' : 'normal')], size, [seg(turn, 'dim')])
+  const now = nowLine(model)
+  const isNamed = TABS.reduce((sum, one) => sum + width(one.label) + 2, -2) <= size
+
+  return [
+    text(line([isLive(model) ? seg('◐ ', 'run') : seg('○ ', 'dim'), seg(name, 'normal', true), ...branch], size, home === undefined || home.branch === '' ? [] : diffOf(home))),
+    text(plan),
+    text(line(now.left, size, now.right)),
+    TABS.flatMap(({ id, label, letter }, index): Item[] => [
+      ...(index === 0 ? [] : [{ segs: [seg('  ')] }]),
+      { segs: [seg(isNamed ? label : letter, id === model.view.tab ? 'run' : 'dim', id === model.view.tab)], action: { kind: 'view', patch: { tab: id, isExpanded: true } }, key: `tab-${id}` },
+    ]),
+  ]
+}
+
+// A tab opened above the prompt: rows are few there, so the header stays away.
+export const expandedRows = (model: Model, columns: number): Row[] => {
+  const size = Math.max(28, columns)
+
+  return [[button('▴ Thu gọn', { kind: 'view', patch: { isExpanded: false } }, 'collapse')], ...tabs(model, size), blank, ...bodyRows(model, columns)]
+}
+
 export const hasNews = (model: Model) =>
   runningSkill(model) !== undefined || model.workflows.some(one => one.status === 'running') || runningAgents(model).length > 0 || alerts(model).length > 0
 

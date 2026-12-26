@@ -13,7 +13,7 @@ import { configuredHooks, EMPTY_SESSION, EMPTY_VIEW, hooksOf, isReview, promptTe
 import { parsePlan, PLAN_INPUT_SCHEMA, PLAN_TOOL_DESCRIPTION, PLAN_TOOL_NAME, summary } from './plan'
 import { addRuns, readRuns, RUNS_KEY } from './runs'
 import { fillSkill, finishSkills, INPUT_SCHEMA, parseReport, reportStep, settleSkills, skillPlaces, startSkill, stepOf, TOOL_DESCRIPTION, TOOL_NAME, typedSkill } from './skills'
-import { alerts, bandLine, bodyRows, hasNews, isLive, headRows, TABS } from './view'
+import { alerts, bandLine, bodyRows, hasNews, isLive, headRows, TABS, EXPANDED_ROWS, expandedRows, MINI_ROWS, miniRows } from './view'
 import type { Action, Model, Row } from './view'
 import { addWorkflowAgent, applyJournal, endWorkflow, endWorkflowAgent, nameWorkflow, startWorkflow } from './workflow'
 import { addFile, bringsPrograms, CONFIG_KEYS, folderOf, GIT_ENV, gitIn, newRepo, parseShortstat, parseStatus, touchesOf, upsertRepo } from './workspace'
@@ -97,6 +97,7 @@ const folders = new Map<string, string>()
 const stale = new Set<string>()
 const trees = new Map<string, { head: string; files: AtlasFile[] }>()
 const measuredAt = new Map<string, number>()
+let isInline = false
 let drawn: { key: string; plots: Plot[] } = { key: '', plots: [] }
 const offsets = new Map<string, number>()
 const noted = new Set<string>()
@@ -507,10 +508,14 @@ const workflowStarted = async ($: EngineInterface, callId: string, input: Record
   await update($, agents, list => list.map(one => (one.runId === id ? { ...one, origin: `workflow: ${name}` } : one)))
 }
 
+// The dock ignores the rows; above the prompt they are the pane's height.
+const rowsFor = (isExpanded: boolean) => (isExpanded ? EXPANDED_ROWS : MINI_ROWS)
+
 const act = async ($: EngineInterface, action: Action) => {
   if (action.kind === 'view') {
     if (action.patch.tab === 'plan') isBacklogStale = true
     await update($, view, one => ({ ...one, ...action.patch }))
+    if (action.patch.isExpanded !== undefined) await $.ui.open({ id: PANE, title: 'Mission Control', rows: rowsFor(action.patch.isExpanded) })
     const at = await $.clock.now()
     await update($, now, () => at)
   } else if (action.kind === 'fill') {
@@ -549,7 +554,7 @@ export const register: Register = (on, options) => {
     await quietly(async () => {
       // A reload runs this again: a pane the person closed stays closed.
       const isFirst = (await read($, session)).id === ''
-      if (options.openOnStart !== false && isFirst && e.isInteractive) await $.ui.open({ id: PANE, title: 'Mission Control' })
+      if (options.openOnStart !== false && isFirst && e.isInteractive) await $.ui.open({ id: PANE, title: 'Mission Control', rows: MINI_ROWS })
     })
     await load($)
     $.clock.every(1000, () => void quietly(() => tick($)))
@@ -796,7 +801,7 @@ export const register: Register = (on, options) => {
     }
     const at = await $.clock.now()
     await update($, now, () => at)
-    const opened = await $.ui.open({ id: PANE, title: 'Mission Control', focus: true })
+    const opened = await $.ui.open({ id: PANE, title: 'Mission Control', focus: true, rows: rowsFor((await read($, view)).isExpanded) })
 
     return { text: opened.isPlaced ? 'Mission Control open. Phím O P W H S F A R (hoặc 1-8) đổi tab, Esc về ô nhập.' : `Pane chưa hiện được: ${opened.reason}` }
   })
@@ -805,7 +810,7 @@ export const register: Register = (on, options) => {
   on('ui.key', { component: 'Pane', requestId: PANE, key: ['1', '2', '3', '4', '5', '6', '7', '8', 'o', 'p', 'w', 'h', 's', 'f', 'a', 'r'] }, async ($, e, next) => {
     const tab = TABS[Number(e.key) - 1] ?? TABS.find(one => one.letter.toLowerCase() === e.key)
     if (tab === undefined) return next(e)
-    await act($, { kind: 'view', patch: { tab: tab.id } })
+    await act($, { kind: 'view', patch: isInline ? { tab: tab.id, isExpanded: true } : { tab: tab.id } })
 
     return {}
   })
@@ -842,6 +847,7 @@ export const register: Register = (on, options) => {
     const Client = 'Client' in elements ? elements.Client : null
     const columns = e.props.bodyColumns
     const state = await model($)
+    isInline = e.props.placement === 'inline'
     const canMove = Client !== null && config.motion && isLive(state)
 
     const paint = (segs: readonly Seg[], scope?: string): RenderChildren =>
@@ -890,6 +896,12 @@ export const register: Register = (on, options) => {
         })}
       </Box>
     )
+
+    if (isInline && !state.view.isExpanded) return <Box flexDirection="column" width={columns}>{miniRows(state, columns).map(draw('mini'))}</Box>
+    // The frame above the prompt fits its tree and scrolls it itself.
+    if (isInline) {
+      return <Box flexDirection="column" width={columns}>{expandedRows(state, columns).map(draw('all'))}</Box>
+    }
 
     return (
       <Box flexDirection="column" width={columns}>
