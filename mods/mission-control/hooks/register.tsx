@@ -11,7 +11,7 @@ import { fillSkill, finishSkills, INPUT_SCHEMA, parseReport, reportStep, settleS
 import { alerts, bandLine, bodyRows, hasNews, headRows, TABS } from './view'
 import type { Action, Model, Row } from './view'
 import { addWorkflowAgent, applyJournal, endWorkflow, endWorkflowAgent, nameWorkflow, startWorkflow } from './workflow'
-import { addFile, folderOf, newRepo, parseShortstat, parseStatus, touchesOf, upsertRepo } from './workspace'
+import { addFile, FILTERS, folderOf, GIT_ENV, gitIn, hasOwnFilter, newRepo, parseShortstat, parseStatus, touchesOf, upsertRepo } from './workspace'
 
 const PANE = 'mission-control'
 const TOOL = `mcp__mission-control__${TOOL_NAME}`
@@ -115,7 +115,7 @@ const addRepo = async ($: EngineInterface, folder: string, patch: (repo: Repo) =
   let root = folders.get(folder)
   if (root === undefined || !(await read($, repos)).some(one => one.root === root)) {
     const found = await $.process
-      .run(['git', '-C', folder, 'rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir'], { timeoutMs: 5000 })
+      .run([...gitIn(folder), 'rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir'], { timeoutMs: 5000, env: GIT_ENV })
       .catch(() => null)
     const [top = '', common = ''] = found?.exitCode === 0 ? found.stdout.trim().split('\n') : []
     if (top === '' && !isKept) {
@@ -138,11 +138,14 @@ const addRepo = async ($: EngineInterface, folder: string, patch: (repo: Repo) =
 const measure = async ($: EngineInterface) => {
   for (const root of [...stale]) {
     stale.delete(root)
-    // Looking takes no lock and starts no helper the repository names.
-    const git = ['git', '--no-optional-locks', '-c', 'core.fsmonitor=false', '-C', root]
-    const status = await $.process.run([...git, 'status', '--porcelain=v2', '--branch'], { timeoutMs: 10000 }).catch(() => null)
+    const git = gitIn(root)
+    const filters = await $.process.run([...git, ...FILTERS], { timeoutMs: 5000, env: GIT_ENV }).catch(() => null)
+    if (hasOwnFilter(filters?.exitCode, filters?.stdout ?? '')) continue
+    const status = await $.process
+      .run([...git, 'status', '--porcelain=v2', '--branch', '--ignore-submodules=all'], { timeoutMs: 10000, env: GIT_ENV })
+      .catch(() => null)
     if (status?.exitCode !== 0) continue
-    const diff = await $.process.run([...git, 'diff', 'HEAD', '--shortstat', '--no-ext-diff', '--no-textconv'], { timeoutMs: 10000 }).catch(() => null)
+    const diff = await $.process.run([...git, 'diff', 'HEAD', '--shortstat', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all'], { timeoutMs: 10000, env: GIT_ENV }).catch(() => null)
     const found = { ...parseStatus(status.stdout), ...parseShortstat(diff?.exitCode === 0 ? diff.stdout : '') }
     await update($, repos, list => list.map(one => (one.root === root ? { ...one, ...found } : one)))
   }

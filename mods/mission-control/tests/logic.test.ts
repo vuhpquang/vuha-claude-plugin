@@ -6,7 +6,7 @@ import { commandName, configuredHooks, hooksOf, promptText, rulePlaces, shortPat
 import { addRuns, summarize } from '../hooks/runs'
 import { countOf, fillSkill, mentionedSkills, parseReport, parseSteps, pipeline, reportStep, settleSkills, skillPlaces, startSkill, typedSkill } from '../hooks/skills'
 import { addWorkflowAgent, applyJournal, endWorkflow, nameWorkflow, parseMeta, phaseStats, startWorkflow } from '../hooks/workflow'
-import { newRepo, orderRepos, parseShortstat, parseStatus, touchesOf } from '../hooks/workspace'
+import { hasOwnFilter, newRepo, orderRepos, parseShortstat, parseStatus, touchesOf } from '../hooks/workspace'
 
 const titles = (text: string) => parseSteps(text).map(one => one.title)
 
@@ -158,4 +158,13 @@ test('a skill that never reports a step claims none, and ends with the turn unti
   expect(back[0]).toMatchObject({ status: 'running', endedAt: 0 })
   expect(back.map(countOf)).toEqual(['1/2'])
   expect(settleSkills(back, 4000).over.length).toBe(0)
+})
+
+test('a repository that brings its own filter is not measured', () => {
+  expect(hasOwnFilter(1, '')).toBe(false)
+  expect(hasOwnFilter(0, 'global\tfilter.lfs.clean\n')).toBe(false)
+  expect(hasOwnFilter(0, 'global\tfilter.lfs.clean\nlocal\tfilter.x.clean\n')).toBe(true)
+  expect(hasOwnFilter(0, 'worktree\tfilter.x.process\n')).toBe(true)
+  expect(hasOwnFilter(128, '')).toBe(true)
+  expect(hasOwnFilter(undefined, '')).toBe(true)
 })

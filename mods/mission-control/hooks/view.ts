@@ -233,7 +233,7 @@ const workspace = (model: Model, columns: number): Row[] => {
   const rows = all.flatMap(({ repo, isNested }): Row[] => {
     const indent = isNested ? '  ' : ''
     const isActive = repo.edits > 0
-    const diff = repo.files > 0 ? `+${repo.added} -${repo.removed} · ${repo.files} file` : repo.branch === '' ? 'không có git' : 'clean'
+    const diff = repo.files > 0 ? `+${repo.added} -${repo.removed} · ${repo.files} file` : repo.branch === '' ? 'không có số liệu git' : 'clean'
     const tags = [repo.isHome ? 'home' : '', repo.isPinned ? 'pinned' : '', isActive || repo.reads === 0 ? '' : 'chỉ đọc'].filter(Boolean)
     const detail = [...(isWide ? [] : [repo.branch]), diff, ...tags].filter(Boolean).join(' · ')
 

@@ -58,6 +58,19 @@ export const orderRepos = (repos: readonly Repo[]): { repo: Repo; isNested: bool
   ])
 }
 
+// Looking at a repository must not run what its own config names: no fsmonitor,
+// no embedded bare repository, no lock (so no index hook), no fetch of missing objects.
+export const gitIn = (folder: string) => ['git', '--no-optional-locks', '-c', 'safe.bareRepository=explicit', '-c', 'core.fsmonitor=false', '-C', folder]
+
+export const GIT_ENV = { GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0' }
+
+export const FILTERS = ['config', '--show-scope', '--name-only', '--get-regexp', '^filter\\..*\\.(clean|smudge|process)$']
+
+// `status` and `diff` run a file's filter. One the person set up is theirs; one
+// the repository brings is not to be run. `config` exits 1 when none is set.
+export const hasOwnFilter = (exitCode: number | undefined, stdout: string) =>
+  exitCode === 1 ? false : exitCode !== 0 || stdout.split('\n').some(one => one !== '' && !/^(system|global)\t/.test(one))
+
 export const parseStatus = (stdout: string) => {
   const rows = stdout.split('\n').filter(one => one !== '')
   const head = rows.find(one => one.startsWith('# branch.head '))?.slice(14) ?? ''
