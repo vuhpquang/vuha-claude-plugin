@@ -1,6 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { newAgent } from '../hooks/agents'
+import { EMPTY_BACKLOG } from '../hooks/backlog'
 import { EMPTY_SESSION, EMPTY_VIEW } from '../hooks/observe'
 import { startSkill } from '../hooks/skills'
 import { bandLine, bodyRows, headRows, rowWidth, TABS } from '../hooks/view'
@@ -31,10 +32,19 @@ export const full = (): Model => {
     hooks: [{ event: 'PreToolUse', commands: [LONG] }],
     repos: [{ ...newRepo('/repo/home', '/repo/home/.git', AT), isHome: true, branch: LONG, added: 500, files: 3, edits: 1 }, newRepo(`/repo/${LONG}`, '/repo/home/.git', AT)],
     files: [{ path: `/repo/home/${LONG}`, root: '/repo/home', isEdit: true, at: AT }],
+    plan: { goal: LONG, steps: [{ title: LONG, status: 'done', note: LONG }, { title: 'Hai', status: 'in_progress' }, ...Array.from({ length: 8 }, (_, index) => ({ title: `Bước ${index} ${LONG}`, status: 'pending' as const }))] },
+    backlog: {
+      source: 'backlog/tasks',
+      statuses: ['To Do', 'In Progress', 'Done'],
+      total: 9,
+      tasks: ['To Do', 'In Progress', 'Done', 'Blocked'].map((status, index) => ({
+        id: `TASK-${index}`, title: LONG, status, priority: 'high', ordinal: null, description: `${LONG}\n${LONG}`, checks: [{ text: LONG, isDone: true }], path: `backlog/tasks/${LONG}.md`,
+      })),
+    },
     chat: [{ who: 'You', text: LONG, at: AT }, { who: 'Claude', text: `${LONG}\n\n${LONG}`, at: AT }],
     runs: [1, 2, 3].map(index => ({ kind: 'workflow' as const, name: LONG, ms: index * 60000, at: AT })),
     others: [{ id: 'o', name: LONG, state: 'Waiting: permission', startedAt: AT - 1000, at: AT }],
-    view: { ...EMPTY_VIEW, message: 1 },
+    view: { ...EMPTY_VIEW, message: 1, task: 'TASK-1', isDoneShown: true },
     now: AT,
     limits: { stalledMs: 120000, stalledShellMs: 600000, retryCount: 3 },
     reviewLines: 300,
@@ -61,7 +71,7 @@ test('no row of any tab is wider than the pane, and no row breaks a line', () =>
 
 test('an empty session draws every tab', () => {
   const model = full()
-  const empty: Model = { ...model, session: EMPTY_SESSION, skills: [], workflows: [], agents: [], rules: [], hooks: [], repos: [], files: [], chat: [], runs: [], others: [] }
+  const empty: Model = { ...model, session: EMPTY_SESSION, skills: [], workflows: [], agents: [], rules: [], hooks: [], repos: [], files: [], chat: [], plan: { goal: null, steps: [] }, backlog: EMPTY_BACKLOG, runs: [], others: [] }
   for (const { id } of TABS) expect(bodyRows({ ...empty, view: { ...EMPTY_VIEW, tab: id } }, 50).length).toBeGreaterThan(1)
   expect(bandLine(empty, 80)).toBe(null)
 })

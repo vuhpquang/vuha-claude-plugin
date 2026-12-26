@@ -18,7 +18,7 @@ Một pane cạnh khung chat, nhìn vào là biết session đang làm gì: skil
 | Fork flightdeck | Có sẵn thẻ agent | Phải gộp mỗi lần bản gốc cập nhật; thiếu skill, rule, hook, phase |
 | Mở rộng `steps-panel` | Ít code nhất | Biến một mod nhỏ thành mod to, người chỉ cần checklist phải gánh theo |
 
-`steps-panel` giữ nguyên, vẫn lo plan chung. Mission Control chỉ theo dõi step bên trong skill.
+Ban đầu `steps-panel` giữ nguyên. Sau đó plan chung được gộp vào tab Plan của Mission Control và `steps-panel` bị gỡ (xem "Plan và backlog").
 
 ## Dữ liệu lấy từ đâu
 
@@ -91,3 +91,12 @@ Nếu bước 1 không lấy được phase: gán agent theo thứ tự phase tr
 - Test render pane ở 36, 50, 72 và 100 cột: không dòng nào vượt độ rộng, nhãn tab nằm trên một dòng.
 - Test mọi hook trả nguyên kết quả của `next(e)`, kể cả khi mod lỗi.
 - `claude plugin validate`, `tsc`, rồi chạy thật với một workflow nhỏ.
+
+## Plan và backlog
+
+Tab **Plan** có hai phần:
+
+- **Plan:** các bước Claude tự ghi bằng tool `mcp__mission-control__plan` (chuyển từ `steps-panel`). Overview hiện bản rút gọn, dòng trên ô nhập hiện bước đang làm. Plan của subagent không hiện.
+- **Backlog:** đọc từ repo của session, theo thứ tự: thư mục trong `backlog.config.yml`, `backlog/tasks`, `.backlog/tasks` (định dạng [Backlog.md](https://github.com/MrLesk/Backlog.md), không cần cài CLI), rồi checklist `- [ ]` trong `BACKLOG.md` hoặc `TODO.md`.
+
+Mod chỉ đọc backlog. **▶ Start** và **+ Add task** điền sẵn prompt vào ô nhập, người dùng tự gửi. Symlink và thư mục nằm ngoài project bị bỏ qua; đọc tối đa 300 task mới nhất. Backlog được đọc lại khi mở tab và sau khi Claude sửa file hoặc chạy lệnh shell.

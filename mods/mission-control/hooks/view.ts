@@ -1,11 +1,13 @@
 import type {
-  Agent, HookEvent, Message, OtherSession, RecentFile, Repo, Rule, Run, Session, Skill, Tab, View, Workflow,
+  Agent, Backlog, HookEvent, Message, OtherSession, Plan, PlanStep, RecentFile, Repo, Rule, Run, Session, Skill, Tab, Task, View, Workflow,
 } from '../types'
 import { alertsOf } from './agents'
 import type { Alert, Limits } from './agents'
+import { addPrompt, columnsOf, startPrompt } from './backlog'
 import { elapsed, flow, flowList, ICON, sequence, sequenceList, timeline, TONE } from './diagrams'
 import { bar, clip, clipSegs, day, duration, flat, hour, line, pad, seg, segsWidth, tokens, width, wrap } from './format'
 import type { Seg, Tone } from './format'
+import { progress } from './plan'
 import { summarize } from './runs'
 import { countOf, hasReports, pipeline, stepOf } from './skills'
 import { phaseStats } from './workflow'
@@ -21,6 +23,8 @@ export type Model = {
   repos: readonly Repo[]
   files: readonly RecentFile[]
   chat: readonly Message[]
+  plan: Plan
+  backlog: Backlog
   runs: readonly Run[]
   others: readonly OtherSession[]
   view: View
@@ -42,6 +46,7 @@ export const WIDE = 72
 
 export const TABS: readonly { id: Tab; label: string }[] = [
   { id: 'overview', label: 'Overview' },
+  { id: 'plan', label: 'Plan' },
   { id: 'workspace', label: 'Workspace' },
   { id: 'history', label: 'History' },
   { id: 'skills', label: 'Skills' },
@@ -113,7 +118,8 @@ const header = (model: Model, columns: number): Row[] => {
 
 const tabs = (model: Model, columns: number): Row => {
   const hasAlert = alerts(model).length > 0
-  const isWide = columns >= WIDE
+  const named = TABS.reduce((sum, one) => sum + width(one.label) + 2, 0) + TABS.length - 1
+  const isWide = columns >= named
 
   return TABS.flatMap(({ id, label }, index): Item[] => {
     const isCurrent = model.view.tab === id
@@ -121,7 +127,7 @@ const tabs = (model: Model, columns: number): Row => {
     const words = isWide || isCurrent ? `${index + 1} ${label}` : `${index + 1}${mark}`
 
     return [
-      ...(index === 0 ? [] : [{ segs: [seg(columns >= 75 ? '  ' : ' ')] }]),
+      ...(index === 0 ? [] : [{ segs: [seg(columns >= named + TABS.length - 1 ? '  ' : ' ')] }]),
       {
         segs: [isCurrent ? { text: isWide ? words : ` ${words} `, tone: 'run', isInverse: true, isBold: true } : seg(words, mark !== '' || (isWide && id === 'agents' && hasAlert) ? 'warn' : 'dim')],
         action: { kind: 'view', patch: { tab: id } },
@@ -140,6 +146,96 @@ const alertRows = (model: Model, columns: number): Row[] =>
       ? [withButton([seg(`${icon} `, 'warn'), seg(pad(one.kind, 11), 'warn', true), seg(one.text)], open, columns)]
       : [withButton([seg(`${icon} `, 'warn'), seg(one.kind, 'warn', true)], open, columns), text(line([seg('  '), seg(one.text)], columns))]
   })
+
+const PLAN_ICON = { pending: 'pending', in_progress: 'running', done: 'done' } as const
+
+const planRow = (one: PlanStep, columns: number) => {
+  const status = PLAN_ICON[one.status]
+
+  return text(line([seg(`${ICON[status]} `, TONE[status]), seg(one.title, one.status === 'done' ? 'dim' : 'normal', one.status === 'in_progress')], columns))
+}
+
+const planSection = (model: Model, columns: number, isShort: boolean): Row[] => {
+  const { plan } = model
+  const { done, total, current } = progress(plan.steps)
+  if (total === 0) return []
+  // The short form keeps the step at hand in sight, with one done above it.
+  const from = isShort && total > 6 ? Math.min(Math.max(0, (current === null ? done : plan.steps.indexOf(current)) - 1), total - 5) : 0
+  const shown = isShort && total > 6 ? plan.steps.slice(from, from + 5) : plan.steps
+  const rest = total - shown.length
+
+  return section(plan.goal === null ? 'Plan' : `Plan: ${plan.goal}`, `${done}/${total}`, columns, [
+    ...(isShort ? [] : [text([seg(bar(done, total, Math.min(40, columns)), 'info')])]),
+    ...shown.flatMap(one => [
+      planRow(one, columns),
+      ...(isShort || one.note === undefined ? [] : wrap(one.note, columns - 2).map(words => text([seg(`  ${words}`, 'dim')]))),
+    ]),
+    ...(rest > 0 ? [press([seg(`  +${rest} bước`, 'dim')], columns, { kind: 'view', patch: { tab: 'plan' } }, 'plan-more')] : []),
+  ])
+}
+
+const taskRows = (task: Task, isOpen: boolean, icon: Seg, columns: number): Row[] => {
+  const met = task.checks.filter(one => one.isDone).length
+  const right = [
+    ...(task.priority === 'high' ? [seg('high ', 'warn')] : []),
+    ...(task.checks.length > 0 ? [seg(`${met}/${task.checks.length} `, 'dim')] : []),
+    seg(isOpen ? '▾' : '▸', 'dim'),
+  ]
+  const head = press(
+    line([icon, ...(columns >= WIDE ? [seg(pad(task.id, 10), 'dim')] : []), seg(task.title, 'normal', isOpen)], columns, right),
+    columns,
+    { kind: 'view', patch: { task: isOpen ? '' : task.id } },
+    `task-${task.id}`,
+  )
+  if (!isOpen) return [head]
+
+  return [
+    head,
+    ...(columns >= WIDE ? [] : [text(line([seg(`  ${task.id}`, 'dim')], columns))]),
+    ...(task.description === '' ? [] : wrap(task.description, columns - 2, 12).map(one => text([seg(`  ${one}`)]))),
+    ...task.checks.map(one => text(line([seg(one.isDone ? '  ✓ ' : '  ○ ', one.isDone ? 'ok' : 'dim'), seg(one.text, one.isDone ? 'dim' : 'normal')], columns))),
+    text(line([seg(`  ${task.path}`, 'dim')], columns)),
+    [{ segs: [seg('  ')] }, button('▶ Start', { kind: 'fill', text: startPrompt(task) }, `start-${task.id}`)],
+    blank,
+  ]
+}
+
+const planTab = (model: Model, columns: number): Row[] => {
+  const { backlog, view } = model
+  const plan = planSection(model, columns, false)
+  const board = columnsOf(backlog)
+  const open = board.filter(one => one.kind !== 'done').reduce((sum, one) => sum + one.tasks.length, 0)
+  const add = button('+ Add task', { kind: 'fill', text: addPrompt(backlog) }, 'add-task')
+
+  return [
+    ...(plan.length > 0 ? plan : section('Plan', '', columns, note('Chưa có plan. Claude ghi các bước ở đây khi việc có từ 3 bước trở lên.', columns))),
+    ...section(
+      backlog.source === '' ? 'Backlog' : `Backlog: ${backlog.source}`,
+      backlog.source === '' ? '' : `${open} open`,
+      columns,
+      backlog.source === ''
+        ? [...note('Project này chưa có backlog. Mod đọc backlog/tasks của Backlog.md, hoặc checklist trong BACKLOG.md, TODO.md.', columns), [add]]
+        : [
+            ...board.flatMap(({ status, kind, tasks }): Row[] => {
+              if (tasks.length === 0) return []
+              const icon = kind === 'done' ? seg('✓ ', 'ok') : kind === 'active' ? seg('◐ ', 'run') : seg('○ ', 'dim')
+              const isFolded = kind === 'done' && !view.isDoneShown
+              const title = line([seg(status, kind === 'active' ? 'run' : 'dim', true)], columns, [seg(`${tasks.length}${kind === 'done' ? (isFolded ? ' ▸' : ' ▾') : ''}`, 'dim')])
+              const shown = isFolded ? [] : tasks.slice(0, 40)
+
+              return [
+                kind === 'done' ? press(title, columns, { kind: 'view', patch: { isDoneShown: isFolded } }, `column-${status}`) : text(title),
+                ...shown.flatMap(one => taskRows(one, view.task === one.id, icon, columns)),
+                ...(shown.length > 0 && shown.length < tasks.length ? [text([seg(`  +${tasks.length - shown.length} task`, 'dim')])] : []),
+                blank,
+              ]
+            }),
+            ...(backlog.total > backlog.tasks.length ? note(`Chỉ đọc ${backlog.tasks.length} trên ${backlog.total} file.`, columns) : []),
+            [add],
+          ],
+    ),
+  ]
+}
 
 const overview = (model: Model, columns: number): Row[] => {
   const isWide = columns >= WIDE
@@ -172,6 +268,7 @@ const overview = (model: Model, columns: number): Row[] => {
 
   return [
     ...(found.length > 0 ? section('Alerts', `${alerts(model).length} open`, columns, found, 'warn') : []),
+    ...planSection(model, columns, true),
     ...section(
       'Running',
       model.session.turn > 0 ? `turn ${model.session.turn}${model.session.isWorking ? ` · ${duration(model.now - model.session.turnStartedAt)}` : ''}` : '',
@@ -535,6 +632,7 @@ const rulesTab = (model: Model, columns: number): Row[] => [
 
 const DRAW: Record<Tab, (model: Model, columns: number) => Row[]> = {
   overview,
+  plan: planTab,
   workspace,
   history,
   skills: skillsTab,
@@ -553,18 +651,26 @@ export const headRows = (model: Model, columns: number): Row[] => {
 export const bodyRows = (model: Model, columns: number): Row[] => {
   const size = Math.max(28, columns)
 
-  return [...DRAW[model.view.tab](model, size), text(line([seg('1-7 tab · Enter mở · /mc ẩn', 'dim')], size))]
+  return [...DRAW[model.view.tab](model, size), text(line([seg('1-8 tab · Enter mở · /mc ẩn', 'dim')], size))]
 }
 
 export const rowWidth = (row: Row) => row.reduce((sum, one) => sum + segsWidth(one.segs), 0)
+
+const planStep = (model: Model) => {
+  const { current, done, total } = progress(model.plan.steps)
+
+  return current === null ? null : { title: current.title, done, total }
+}
 
 export const hasNews = (model: Model) =>
   runningSkill(model) !== undefined || model.workflows.some(one => one.status === 'running') || runningAgents(model).length > 0 || alerts(model).length > 0
 
 export const bandLine = (model: Model, columns: number): Seg[] | null => {
-  if (!hasNews(model)) return null
+  const step = planStep(model)
+  if (!hasNews(model) && step === null) return null
   const isWide = columns >= WIDE
   const parts: Seg[][] = []
+  if (step !== null) parts.push([seg('◐ ', 'run'), seg(clip(step.title, isWide ? 40 : 18)), seg(` ${step.done + 1}/${step.total}`, 'dim')])
   const skill = runningSkill(model)
   if (skill !== undefined) {
     const { index, total } = stepOf(skill)

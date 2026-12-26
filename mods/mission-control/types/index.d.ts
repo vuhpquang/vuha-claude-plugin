@@ -102,7 +102,41 @@ export type Run = { kind: RunKind; name: string; ms: number; at: number }
 
 export type OtherSession = { id: string; name: string; state: string; startedAt: number; at: number }
 
-export type Tab = 'overview' | 'workspace' | 'history' | 'skills' | 'workflow' | 'agents' | 'rules'
+export type PlanStatus = 'pending' | 'in_progress' | 'done'
+
+export type PlanStep = {
+  title: string
+  status: PlanStatus
+  /** A short note: what was found, why it was skipped. */
+  note?: string
+}
+
+/** The steps Claude listed for the work at hand. */
+export type Plan = { goal: string | null; steps: PlanStep[] }
+
+export type Task = {
+  /** `TASK-12`, or `#3` for a checklist's third item. */
+  id: string
+  title: string
+  status: string
+  priority: string
+  ordinal: number | null
+  description: string
+  checks: { text: string; isDone: boolean }[]
+  /** From the project's root. */
+  path: string
+}
+
+export type Backlog = {
+  /** The folder or file it was read from, from the project's root; '' when there is none. */
+  source: string
+  statuses: string[]
+  tasks: Task[]
+  /** Files there; more than `tasks` when only the newest were read. */
+  total: number
+}
+
+export type Tab = 'overview' | 'plan' | 'workspace' | 'history' | 'skills' | 'workflow' | 'agents' | 'rules'
 
 export type View = {
   tab: Tab
@@ -112,6 +146,10 @@ export type View = {
   skill: number
   /** Index of the open message, -1 for none. */
   message: number
+  /** The open backlog task's id, or ''. */
+  task: string
+  /** The finished tasks are listed too. */
+  isDoneShown: boolean
 }
 
 export type Session = {
@@ -136,6 +174,8 @@ declare module 'claude-code' {
       repos: Repo[]
       files: RecentFile[]
       chat: Message[]
+      plan: Plan
+      backlog: Backlog
       runs: Run[]
       others: OtherSession[]
       view: View

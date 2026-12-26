@@ -1,11 +1,13 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 
-import type { Message, OtherSession, Repo, Rule, Run, RunKind } from '../types'
+import type { Message, OtherSession, Repo, Rule, Run, RunKind, Task } from '../types'
 import { addAgent, callEnded, callStarted, callText, endAgent, errorKeyOf, MAIN, newAgent, openCalls, patchAgent } from './agents'
+import { CHECKLISTS, compareIds, DEFAULT_STATUSES, EMPTY_BACKLOG, MAX_TASKS, parseChecklist, parseConfig, parseTask } from './backlog'
 import { clip, flat } from './format'
 import type { Seg, Tone } from './format'
 import { configuredHooks, EMPTY_SESSION, EMPTY_VIEW, hooksOf, isReview, promptText, rulePlaces, shortPath } from './observe'
+import { parsePlan, PLAN_INPUT_SCHEMA, PLAN_TOOL_DESCRIPTION, PLAN_TOOL_NAME, summary } from './plan'
 import { addRuns, readRuns, RUNS_KEY } from './runs'
 import { fillSkill, finishSkills, INPUT_SCHEMA, parseReport, reportStep, settleSkills, skillPlaces, startSkill, stepOf, TOOL_DESCRIPTION, TOOL_NAME, typedSkill } from './skills'
 import { alerts, bandLine, bodyRows, hasNews, headRows, TABS } from './view'
@@ -15,6 +17,7 @@ import { addFile, bringsPrograms, CONFIG_KEYS, folderOf, GIT_ENV, gitIn, newRepo
 
 const PANE = 'mission-control'
 const TOOL = `mcp__mission-control__${TOOL_NAME}`
+const PLAN_TOOL = `mcp__mission-control__${PLAN_TOOL_NAME}`
 const OTHER = 'session:'
 
 const session = atom({ plugin: 'mission-control', key: 'session' } as const, EMPTY_SESSION)
@@ -26,6 +29,8 @@ const hooks = atom({ plugin: 'mission-control', key: 'hooks' } as const, [])
 const repos = atom({ plugin: 'mission-control', key: 'repos' } as const, [])
 const files = atom({ plugin: 'mission-control', key: 'files' } as const, [])
 const chat = atom({ plugin: 'mission-control', key: 'chat' } as const, [])
+const plan = atom({ plugin: 'mission-control', key: 'plan' } as const, { goal: null, steps: [] })
+const backlog = atom({ plugin: 'mission-control', key: 'backlog' } as const, EMPTY_BACKLOG)
 const runs = atom({ plugin: 'mission-control', key: 'runs' } as const, [])
 const others = atom({ plugin: 'mission-control', key: 'others' } as const, [])
 const view = atom({ plugin: 'mission-control', key: 'view' } as const, EMPTY_VIEW)
@@ -66,6 +71,8 @@ const stale = new Set<string>()
 const offsets = new Map<string, number>()
 const noted = new Set<string>()
 const outputAt = new Map<string, number>()
+const taskFiles = new Map<string, { mtimeMs: number; task: Task | null }>()
+let isBacklogStale = false
 let isTicking = false
 let beatAt = 0
 let gitAt = 0
@@ -80,9 +87,12 @@ const model = async ($: EngineInterface): Promise<Model> => ({
   repos: await read($, repos),
   files: await read($, files),
   chat: await read($, chat),
+  plan: await read($, plan),
+  backlog: await read($, backlog),
   runs: await read($, runs),
   others: await read($, others),
-  view: await read($, view),
+  // A session begun under an older version stored fewer fields.
+  view: { ...EMPTY_VIEW, ...(await read($, view)) },
   now: await read($, now),
   limits: config.limits,
   reviewLines: config.reviewLines,
@@ -225,6 +235,10 @@ const tick = async ($: EngineInterface) => {
       gitAt = at
       await quietly(() => measure($))
     }
+    if (isBacklogStale) {
+      isBacklogStale = false
+      await quietly(() => readBacklog($))
+    }
     if (at - beatAt >= 30000) {
       beatAt = at
       await quietly(() => beat($, at))
@@ -267,7 +281,50 @@ const settled = async ($: EngineInterface, call: { agentId: string; callId: stri
     if (touch.isFile) await update($, files, list => addFile(list, { path: touch.path, root, isEdit: touch.isEdit, at }))
     if (touch.isEdit && root !== '') stale.add(root)
   }
+  if (['Bash', 'Edit', 'Write', 'MultiEdit'].includes(call.tool)) isBacklogStale = true
   if (call.tool === 'Bash') for (const one of await read($, repos)) if (one.isHome || one.edits > 0) stale.add(one.root)
+}
+
+const readTasks = async ($: EngineInterface, folder: string, shown: string) => {
+  const entries = (await $.fs.list(folder).catch(() => [])).filter(one => one.kind === 'file' && !one.isLink && one.name.endsWith('.md') && one.size <= 256 * 1024)
+  const newest = entries.sort((a, b) => compareIds(b.name, a.name)).slice(0, MAX_TASKS)
+  const found: Task[] = []
+  for (let at = 0; at < newest.length; at += 20) {
+    const some = await Promise.all(
+      newest.slice(at, at + 20).map(async one => {
+        const path = `${folder}/${one.name}`
+        const known = taskFiles.get(path)
+        if (known !== undefined && known.mtimeMs === one.mtimeMs) return known.task
+        const task = parseTask(`${shown}/${one.name}`, await $.fs.read(path).catch(() => ''))
+        taskFiles.set(path, { mtimeMs: one.mtimeMs, task })
+
+        return task
+      }),
+    )
+    found.push(...some.filter(one => one !== null))
+  }
+
+  return { tasks: found, total: entries.length }
+}
+
+const readBacklog = async ($: EngineInterface) => {
+  const root = (await read($, repos)).find(one => one.isHome)?.root ?? (await read($, session)).cwd
+  if (root === '') return
+  const settings = async (path: string) => ((await $.fs.exists(path).catch(() => false)) ? parseConfig(await $.fs.read(path).catch(() => '')) : null)
+  const top = await settings(`${root}/backlog.config.yml`)
+  for (const folder of [top?.folder ?? '', 'backlog', '.backlog']) {
+    if (folder === '' || !(await $.fs.exists(`${root}/${folder}/tasks`).catch(() => false))) continue
+    const config = top ?? (await settings(`${root}/${folder}/config.yml`))
+    const source = `${folder}/tasks`
+    const found = await readTasks($, `${root}/${source}`, source)
+    await update($, backlog, () => ({ source, statuses: config?.statuses ?? DEFAULT_STATUSES, ...found }))
+
+    return
+  }
+  const names = (await $.fs.list(root).catch(() => [])).filter(one => one.kind === 'file' && !one.isLink && one.size <= 1024 * 1024).map(one => one.name)
+  const file = CHECKLISTS.find(one => names.includes(one))
+  const tasks = file === undefined ? [] : parseChecklist(file, await $.fs.read(`${root}/${file}`).catch(() => ''))
+  await update($, backlog, () => (file === undefined || tasks.length === 0 ? EMPTY_BACKLOG : { source: file, statuses: DEFAULT_STATUSES, tasks, total: tasks.length }))
 }
 
 const findRules = async ($: EngineInterface) => {
@@ -328,6 +385,7 @@ const workflowStarted = async ($: EngineInterface, callId: string, input: Record
 
 const act = async ($: EngineInterface, action: Action) => {
   if (action.kind === 'view') {
+    if (action.patch.tab === 'plan') isBacklogStale = true
     await update($, view, one => ({ ...one, ...action.patch }))
     const at = await $.clock.now()
     await update($, now, () => at)
@@ -338,6 +396,14 @@ const act = async ($: EngineInterface, action: Action) => {
     if (shown.deny !== undefined) $.ui.toast(`Không mở được agent: ${shown.deny}`)
   }
 }
+
+// Opened as the session starts, the pane waits undrawn on a narrow terminal:
+// that is not shown, so /mc brings it up and the row above the prompt stays.
+const isShown = async ($: EngineInterface) => (await $.ui.panes()).some(one => one.id === PANE && one.isPlaced)
+
+// A session takes an MCP tool's result as words alone; any other shape reaches
+// the model as an error.
+const said = (text: string) => ({ result: text, text })
 
 export const register: Register = (on, options) => {
   config.showBand = options.showBand !== false
@@ -354,6 +420,7 @@ export const register: Register = (on, options) => {
     const started = await next(e)
     await $.command.register({ name: 'mc', description: 'Mission Control: show or hide the pane, or pin a repo', argumentHint: '[add|remove <path>]' })
     await $.tool.register({ name: TOOL_NAME, description: TOOL_DESCRIPTION, inputSchema: INPUT_SCHEMA, isDeferred: false, isConcurrencySafe: true })
+    await $.tool.register({ name: PLAN_TOOL_NAME, description: PLAN_TOOL_DESCRIPTION, inputSchema: PLAN_INPUT_SCHEMA, isDeferred: false })
     await quietly(async () => {
       // A reload runs this again: a pane the person closed stays closed.
       const isFirst = (await read($, session)).id === ''
@@ -370,6 +437,7 @@ export const register: Register = (on, options) => {
       await update($, hooks, () => hooksOf(found))
     })
     await quietly(() => findRules($))
+    await quietly(() => readBacklog($))
     await quietly(async () => {
       const stored = readRuns(await $.store.get(RUNS_KEY))
       await update($, runs, () => stored)
@@ -399,6 +467,7 @@ export const register: Register = (on, options) => {
       await update($, workflows, () => [])
       await update($, agents, () => [])
       await update($, chat, () => [])
+      await update($, plan, () => ({ goal: null, steps: [] }))
       await update($, files, () => [])
       await update($, view, () => EMPTY_VIEW)
     })
@@ -499,13 +568,22 @@ export const register: Register = (on, options) => {
     if (report === null) return { deny: 'Step not shown: `step` must be a whole number from 1.' }
     const at = await $.clock.now()
     const { found } = reportStep(await read($, skills), report, at)
-    if (found === null) return { result: { ok: false }, text: 'No skill is in progress; nothing to show.' }
+    if (found === null) return said('No skill is in progress; nothing to show.')
     await update($, skills, list => reportStep(list, report, at).skills)
     if (found.status === 'done') await record($, [runOf('skill', found.name, found.startedAt, at)])
     const { done, total } = stepOf(found)
 
-    return { result: { ok: true, done, total }, text: `${found.name}: ${done}/${total} done.` }
+    return said(`${found.name}: ${done}/${total} done.`)
   }).catch(() => ({ deny: 'Mission Control could not store the step; carry on without it.' }))
+
+  on('tool.call', { tool: PLAN_TOOL }, async ($, e) => {
+    const found = parsePlan(argumentsOf(e))
+    if ('error' in found) return { deny: `Plan not shown: ${found.error}.` }
+    // The pane shows the main conversation's plan; an agent's own is its business.
+    if (e.agentId === undefined) await update($, plan, one => ({ goal: found.goal ?? one.goal, steps: found.steps }))
+
+    return said(summary(found.steps))
+  }).catch(() => ({ deny: 'Mission Control could not store the plan; carry on without it.' }))
 
   // ------------------------------------------------------------- agents
 
@@ -573,7 +651,7 @@ export const register: Register = (on, options) => {
 
   on('tool.call', async ($, e, next) => {
     const answer = await next(e)
-    if (String(e.tool) === TOOL) return answer
+    if ([TOOL, PLAN_TOOL].includes(String(e.tool))) return answer
     await quietly(async () => {
       const input = e as unknown as Record<string, unknown>
       const hasFailed = answer.deny !== undefined || answer.isError === true
@@ -612,7 +690,7 @@ export const register: Register = (on, options) => {
       return { text: `Đã ghim ${root.split('/').at(-1) ?? root}.` }
     }
     if (verb !== '') return { text: 'Usage: /mc, /mc add <path>, /mc remove <path>' }
-    if ((await $.ui.panes()).some(one => one.id === PANE)) {
+    if (await isShown($)) {
       await $.ui.close({ id: PANE })
 
       return { text: 'Mission Control closed.' }
@@ -621,11 +699,11 @@ export const register: Register = (on, options) => {
     await update($, now, () => at)
     const opened = await $.ui.open({ id: PANE, title: 'Mission Control', focus: true })
 
-    return { text: opened.isPlaced ? 'Mission Control open. Phím 1-7 đổi tab, Esc về ô nhập.' : `Pane chưa hiện được: ${opened.reason}` }
+    return { text: opened.isPlaced ? 'Mission Control open. Phím 1-8 đổi tab, Esc về ô nhập.' : `Pane chưa hiện được: ${opened.reason}` }
   })
 
   // A Button's own `hotkey` would draw its digit a second time.
-  on('ui.key', { component: 'Pane', requestId: PANE, key: ['1', '2', '3', '4', '5', '6', '7'] }, async ($, e, next) => {
+  on('ui.key', { component: 'Pane', requestId: PANE, key: ['1', '2', '3', '4', '5', '6', '7', '8'] }, async ($, e, next) => {
     const tab = TABS[Number(e.key) - 1]
     if (tab === undefined) return next(e)
     await act($, { kind: 'view', patch: { tab: tab.id } })
@@ -637,7 +715,7 @@ export const register: Register = (on, options) => {
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const below = await next(e)
-    if (!config.showBand || e.props.hasSurvey || (await $.ui.panes()).some(one => one.id === PANE)) return below
+    if (!config.showBand || e.props.hasSurvey || (await isShown($))) return below
     const segs = bandLine(await model($), Math.max(20, (e.props.bodyColumns ?? 80) - 2))
     if (segs === null) return below
     const { Box, Text } = $.ui.resolve(e)

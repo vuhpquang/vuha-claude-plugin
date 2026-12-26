@@ -33,11 +33,6 @@
       "description": "A pane with the repo's uncommitted changes and their diff, plus Review and Commit + push buttons"
     },
     {
-      "name": "steps-panel",
-      "source": "./mods/steps-panel",
-      "description": "Claude keeps its plan as steps (pending, in progress, done); a row above the prompt shows progress and a pane lists every step"
-    },
-    {
       "name": "restart",
       "source": "./mods/restart",
       "description": "/restart quits Claude Code and reopens this same session in the same terminal, with permissions bypassed"
@@ -65,7 +60,7 @@
     {
       "name": "mission-control",
       "source": "./mods/mission-control",
-      "description": "A pane that shows what the session is doing: skills and their steps, workflow phases as timeline, flow or sequence, agents, alerts, repos, chat, run times, rules and hooks"
+      "description": "A pane that shows what the session is doing: Claude's plan and the repo's backlog, skills and their steps, workflow phases as timeline, flow or sequence, agents, alerts, repos, chat, run times, rules and hooks"
     },
     {
       "name": "vuha-toolkit",

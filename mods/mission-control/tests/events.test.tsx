@@ -29,12 +29,19 @@ test('events pass through untouched and the pane shows what they said', async ($
   expect((await $.tool.call({ tool: 'Bash', command: 'ls' })).result).toEqual({ stdout: 'kept' })
 
   // A session hands the arguments beside the call's keys.
-  expect((await $.tool.call({ tool: 'mcp__mission-control__step', step: 1 })).text).toBe('fix: 0/2 done.')
+  expect((await $.tool.call({ tool: 'mcp__mission-control__step', step: 1 })).result).toBe('fix: 0/2 done.')
   const step = await $.tool.call({ tool: 'mcp__mission-control__step', input: { step: 2 } })
   expect(step.text).toBe('fix: 1/2 done.')
   expect((await $.tool.call({ tool: 'mcp__mission-control__step', input: { step: 'x' } })).deny).toContain('whole number')
 
+  const steps = [{ title: 'Đọc', status: 'done' }, { title: 'Sửa', status: 'in_progress' }]
+  expect((await $.tool.call({ tool: 'mcp__mission-control__plan', goal: 'Sửa lỗi', steps })).result).toBe('Plan updated: 1/2 done, now: Sửa.')
+  expect((await $.tool.call({ tool: 'mcp__mission-control__plan', steps: [{ title: 'x', status: 'later' }] })).deny).toContain('use pending, in_progress or done')
+
   const ui = await $.ui.mount(PANE)
+  await ui.press({ key: 'tab-plan' })
+  expect(await ui.find({ type: 'Text', text: /Plan: Sửa lỗi/ })).toBeDefined()
+  await ui.press({ key: 'tab-overview' })
   expect(await ui.find({ type: 'Text', text: /step 2\/2/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /tìm chỗ lỗi/ })).toBeDefined()
   await ui.press({ key: 'tab-skills' })
@@ -73,4 +80,26 @@ test('the pane opens once as a session starts, and not again on a reload', async
   expect(opened).toBe(1)
   await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
   expect(opened).toBe(1)
+})
+
+test('/mc shows a pane that waits undrawn on a narrow terminal, and closes a shown one', async ($, on) => {
+  const did: string[] = []
+  let isPlaced = false
+  mock.store(on)
+  mock.clock(on)
+  on('ui.panes', () => ({ value: [{ id: 'mission-control', title: 'Mission Control', isShown: isPlaced, isPlaced, isFocused: false }] }))
+  on('ui.open', () => {
+    did.push('open')
+
+    return { value: { isPlaced: true as const } }
+  })
+  on('ui.close', () => {
+    did.push('close')
+
+    return { value: undefined }
+  })
+  await $.command.run({ command: 'mc', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 90 } })
+  isPlaced = true
+  await $.command.run({ command: 'mc', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 90 } })
+  expect(did).toEqual(['open', 'close'])
 })
