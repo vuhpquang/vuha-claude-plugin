@@ -83,6 +83,7 @@ export type Repo = {
   branch: string
   added: number
   removed: number
+  /** Changed files; -1 while not measured. */
   files: number
   reads: number
   edits: number

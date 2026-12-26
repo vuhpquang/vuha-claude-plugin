@@ -233,7 +233,7 @@ const workspace = (model: Model, columns: number): Row[] => {
   const rows = all.flatMap(({ repo, isNested }): Row[] => {
     const indent = isNested ? '  ' : ''
     const isActive = repo.edits > 0
-    const diff = repo.files > 0 ? `+${repo.added} -${repo.removed} · ${repo.files} file` : repo.branch === '' ? 'không có số liệu git' : 'clean'
+    const diff = repo.files > 0 ? `+${repo.added} -${repo.removed} · ${repo.files} file` : repo.files < 0 ? 'chưa đo diff' : 'clean'
     const tags = [repo.isHome ? 'home' : '', repo.isPinned ? 'pinned' : '', isActive || repo.reads === 0 ? '' : 'chỉ đọc'].filter(Boolean)
     const detail = [...(isWide ? [] : [repo.branch]), diff, ...tags].filter(Boolean).join(' · ')
 
@@ -257,6 +257,7 @@ const workspace = (model: Model, columns: number): Row[] => {
   return [
     ...section('Workspace', `${all.length - trees} repo · ${trees} worktree`, columns, [
       ...(rows.length > 0 ? rows : note('Chưa đụng tới repo nào.', columns)),
+      ...(all.some(one => one.repo.files < 0) ? note('Diff chỉ đo ở repo của session và repo ghim bằng /mc add. Repo tự khai báo filter thì không đo.', columns) : []),
       [button('+ Add repo', { kind: 'fill', text: '/mc add ' }, 'add-repo')],
     ]),
     ...(model.files.length > 0

@@ -11,7 +11,7 @@ import { fillSkill, finishSkills, INPUT_SCHEMA, parseReport, reportStep, settleS
 import { alerts, bandLine, bodyRows, hasNews, headRows, TABS } from './view'
 import type { Action, Model, Row } from './view'
 import { addWorkflowAgent, applyJournal, endWorkflow, endWorkflowAgent, nameWorkflow, startWorkflow } from './workflow'
-import { addFile, FILTERS, folderOf, GIT_ENV, gitIn, hasOwnFilter, newRepo, parseShortstat, parseStatus, touchesOf, upsertRepo } from './workspace'
+import { addFile, bringsPrograms, CONFIG_KEYS, folderOf, GIT_ENV, gitIn, newRepo, parseShortstat, parseStatus, touchesOf, upsertRepo } from './workspace'
 
 const PANE = 'mission-control'
 const TOOL = `mcp__mission-control__${TOOL_NAME}`
@@ -139,8 +139,17 @@ const measure = async ($: EngineInterface) => {
   for (const root of [...stale]) {
     stale.delete(root)
     const git = gitIn(root)
-    const filters = await $.process.run([...git, ...FILTERS], { timeoutMs: 5000, env: GIT_ENV }).catch(() => null)
-    if (hasOwnFilter(filters?.exitCode, filters?.stdout ?? '')) continue
+    const known = (await read($, repos)).find(one => one.root === root)
+    if (known === undefined) continue
+    // Comparing files is for the repositories the person chose: the session's own
+    // and the pinned ones. One a tool call merely touched shows its branch.
+    const keys = known.isHome || known.isPinned ? await $.process.run([...git, ...CONFIG_KEYS], { timeoutMs: 5000, env: GIT_ENV }).catch(() => null) : null
+    if (bringsPrograms(keys?.exitCode, keys?.stdout ?? '')) {
+      const head = await $.process.run([...git, 'symbolic-ref', '--short', 'HEAD'], { timeoutMs: 5000, env: GIT_ENV }).catch(() => null)
+      const branch = head?.exitCode === 0 ? head.stdout.trim() : ''
+      await update($, repos, list => list.map(one => (one.root === root ? { ...one, branch, added: 0, removed: 0, files: -1 } : one)))
+      continue
+    }
     const status = await $.process
       .run([...git, 'status', '--porcelain=v2', '--branch', '--ignore-submodules=all'], { timeoutMs: 10000, env: GIT_ENV })
       .catch(() => null)
@@ -593,6 +602,7 @@ export const register: Register = (on, options) => {
       const stat = await $.fs.stat(path).catch(() => null)
       if (stat?.kind !== 'dir') return { text: `Không thấy thư mục ${path}.` }
       const root = await addRepo($, path, one => ({ ...one, isPinned: true }), true)
+      stale.add(root)
 
       return { text: `Đã ghim ${root.split('/').at(-1) ?? root}.` }
     }

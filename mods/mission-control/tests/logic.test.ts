@@ -6,7 +6,7 @@ import { commandName, configuredHooks, hooksOf, promptText, rulePlaces, shortPat
 import { addRuns, summarize } from '../hooks/runs'
 import { countOf, fillSkill, mentionedSkills, parseReport, parseSteps, pipeline, reportStep, settleSkills, skillPlaces, startSkill, typedSkill } from '../hooks/skills'
 import { addWorkflowAgent, applyJournal, endWorkflow, nameWorkflow, parseMeta, phaseStats, startWorkflow } from '../hooks/workflow'
-import { hasOwnFilter, newRepo, orderRepos, parseShortstat, parseStatus, touchesOf } from '../hooks/workspace'
+import { bringsPrograms, newRepo, orderRepos, parseShortstat, parseStatus, touchesOf } from '../hooks/workspace'
 
 const titles = (text: string) => parseSteps(text).map(one => one.title)
 
@@ -160,11 +160,12 @@ test('a skill that never reports a step claims none, and ends with the turn unti
   expect(settleSkills(back, 4000).over.length).toBe(0)
 })
 
-test('a repository that brings its own filter is not measured', () => {
-  expect(hasOwnFilter(1, '')).toBe(false)
-  expect(hasOwnFilter(0, 'global\tfilter.lfs.clean\n')).toBe(false)
-  expect(hasOwnFilter(0, 'global\tfilter.lfs.clean\nlocal\tfilter.x.clean\n')).toBe(true)
-  expect(hasOwnFilter(0, 'worktree\tfilter.x.process\n')).toBe(true)
-  expect(hasOwnFilter(128, '')).toBe(true)
-  expect(hasOwnFilter(undefined, '')).toBe(true)
+test('a repository that brings programs of its own is not measured', () => {
+  const keys = (...all: string[]) => all.map(one => `${one}\0`).join('')
+  expect(bringsPrograms(0, keys('global', 'filter.lfs.clean', 'local', 'core.bare'))).toBe(false)
+  expect(bringsPrograms(0, keys('global', 'filter.lfs.clean', 'local', 'filter.x.clean'))).toBe(true)
+  expect(bringsPrograms(0, keys('local', 'filter.\ufffd\nx.process'))).toBe(true)
+  expect(bringsPrograms(0, keys('worktree', 'lfs.extension.a.clean'))).toBe(true)
+  expect(bringsPrograms(128, '')).toBe(true)
+  expect(bringsPrograms(undefined, '')).toBe(true)
 })

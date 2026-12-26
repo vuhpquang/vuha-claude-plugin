@@ -35,7 +35,7 @@ export const newRepo = (root: string, commonDir: string, now: number): Repo => {
     branch: '',
     added: 0,
     removed: 0,
-    files: 0,
+    files: -1,
     reads: 0,
     edits: 0,
     isHome: false,
@@ -58,18 +58,30 @@ export const orderRepos = (repos: readonly Repo[]): { repo: Repo; isNested: bool
   ])
 }
 
-// Looking at a repository must not run what its own config names: no fsmonitor,
-// no embedded bare repository, no lock (so no index hook), no fetch of missing objects.
-export const gitIn = (folder: string) => ['git', '--no-optional-locks', '-c', 'safe.bareRepository=explicit', '-c', 'core.fsmonitor=false', '-C', folder]
+// Looking at a repository must not run what its own config names: no hook,
+// fsmonitor or embedded bare repository, no index refresh, no fetch of missing objects.
+export const gitIn = (folder: string) => [
+  'git', '--no-optional-locks',
+  '-c', 'safe.bareRepository=explicit', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'diff.autoRefreshIndex=false',
+  '-C', folder,
+]
 
-export const GIT_ENV = { GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0' }
+export const GIT_ENV = { GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' }
 
-export const FILTERS = ['config', '--show-scope', '--name-only', '--get-regexp', '^filter\\..*\\.(clean|smudge|process)$']
+export const CONFIG_KEYS = ['config', '--list', '--show-scope', '--name-only', '-z']
 
-// `status` and `diff` run a file's filter. One the person set up is theirs; one
-// the repository brings is not to be run. `config` exits 1 when none is set.
-export const hasOwnFilter = (exitCode: number | undefined, stdout: string) =>
-  exitCode === 1 ? false : exitCode !== 0 || stdout.split('\n').some(one => one !== '' && !/^(system|global)\t/.test(one))
+// `status` and `diff` run a file's filter, and Git LFS the programs its own keys
+// name. Set by the person they are theirs; brought by the repository, not to be run.
+// With -z the list reads scope, key, scope, key.
+export const bringsPrograms = (exitCode: number | undefined, stdout: string) => {
+  if (exitCode !== 0) return true
+  const parts = stdout.split('\0')
+  for (let at = 0; at + 1 < parts.length; at += 2) {
+    if (parts[at] !== 'system' && parts[at] !== 'global' && parts[at] !== 'command' && /^(filter|lfs)\./i.test(parts[at + 1] ?? '')) return true
+  }
+
+  return false
+}
 
 export const parseStatus = (stdout: string) => {
   const rows = stdout.split('\n').filter(one => one !== '')
