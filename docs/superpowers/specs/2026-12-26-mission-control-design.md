@@ -36,6 +36,16 @@ Một pane cạnh khung chat, nhìn vào là biết session đang làm gì: skil
 
 Mọi hook chỉ quan sát và luôn trả nguyên kết quả của `next(e)`. Mod không gọi mạng. `$.store` không giữ prompt hay nội dung file.
 
+### Đổi sau khi chạy thật
+
+Trên máy có managed settings, Claude Code đặt một lớp bảo vệ phía trước và không chuyển `skill.prompt`, `prompt.compose`, `classic.*` cho mod của người dùng. Mod không đăng ký các event đó nữa, và không tìm cách lấy lại dữ liệu bị giữ:
+
+- Skill: nhận biết từ tool call `Skill` hoặc lệnh `/tên`; step đọc từ file `SKILL.md` trên máy. Lời nhắc báo step nằm trong mô tả tool `step`.
+- Không có báo cáo step thì hiện `≈ ?/N`, không đoán step.
+- Rule: các file `CLAUDE.md` và `.claude/rules` tìm thấy trên đĩa, không có lý do nạp.
+- Hook: danh sách đã cấu hình trong settings; không có thời gian chạy hay lần bị chặn.
+- Phase của agent: đọc `journal.jsonl` của run trong lúc chạy. Đây là file không có tài liệu; thiếu thì ghi `≈`.
+
 ## Alerts
 
 | Loại | Điều kiện mặc định |

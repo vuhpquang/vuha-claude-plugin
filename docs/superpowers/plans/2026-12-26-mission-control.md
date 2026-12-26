@@ -31,6 +31,7 @@
 | `hooks/workflow.ts` | `parsePhases`, `applyJournal`, `phaseStats` |
 | `hooks/agents.ts` | Vòng đời agent, `alertsOf` |
 | `hooks/workspace.ts` | `pathsOf`, `touch`, `parseStatus`, `parseShortstat` |
+| `hooks/observe.ts` | Đọc hook trong settings, chỗ đặt file rule, chữ người dùng gõ |
 | `hooks/runs.ts` | `addRun`, `summarize` |
 | `hooks/diagrams.ts` | Timeline, Flow, Sequence |
 | `hooks/view.ts` | `paneRows(model, columns)`, `bandRow` |
@@ -38,10 +39,10 @@
 
 ## Tasks
 
-- [ ] 1. Phần thuần: format, skills, workflow, agents, workspace, runs, kèm test
-- [ ] 2. Layout: diagrams, view; test độ rộng ở 36, 50, 72, 100 cột cho mọi tab
-- [ ] 3. `register.tsx`; test event đi qua nguyên vẹn, tool `step`, `/mc`, phím chuyển tab, alert
-- [ ] 4. `claude plugin validate`, `tsc`, chạy thật; README, marketplace; push
+- [x] 1. Phần thuần: format, skills, workflow, agents, workspace, runs, kèm test
+- [x] 2. Layout: diagrams, view; test độ rộng ở 36, 50, 72, 100 cột cho mọi tab
+- [x] 3. `register.tsx`; test event đi qua nguyên vẹn, tool `step`, `/mc`, phím chuyển tab, alert
+- [x] 4. `claude plugin validate`, `tsc`, chạy thật; README, marketplace; push
 
 ## Review Focus
 

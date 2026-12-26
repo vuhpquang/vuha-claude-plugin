@@ -1,0 +1,55 @@
+import { expect, mock, test } from 'claude-code/testing'
+
+const PANE = {
+  plugin: 'mission-control',
+  component: 'Pane',
+  requestId: 'mission-control',
+  surface: 'terminal',
+  props: { title: 'Mission Control', isFocused: true, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
+} as const
+
+test('events pass through untouched and the pane shows what they said', async ($, on) => {
+  mock.store(on)
+  mock.clock(on)
+  on('session.id', () => ({ value: 's1' }))
+  on('ui.panes', () => ({ value: [] }))
+  on('tool.call', () => ({ result: { stdout: 'kept' } }))
+  mock.env(on, { HOME: '/u' })
+  on('fs.exists', (_, e) => ({ value: e.path === '/u/.claude/skills/fix/SKILL.md' }))
+  on('fs.read', () => ({ value: '1. Đọc code\n2. Viết test' }))
+  on('agent.spawn', () => ({ model: 'm', agentId: 'a1' }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+
+  expect(await $.turn.start({ text: 'sửa lỗi này', turnId: 't1' })).toEqual({ turnId: 't1' })
+  await $.tool.call({ tool: 'Skill', skill: 'fix' })
+  expect(await $.agent.spawn({
+    tool_use_id: 'u1', prompt: 'p', description: 'tìm chỗ lỗi', subagentType: 'Explore',
+    provider: { plugin: 'engine', tier: 'core' }, parentModel: 'm', background: true, fork: false,
+  })).toMatchObject({ agentId: 'a1' })
+  expect((await $.tool.call({ tool: 'Bash', command: 'ls' })).result).toEqual({ stdout: 'kept' })
+
+  // A session hands the arguments beside the call's keys.
+  expect((await $.tool.call({ tool: 'mcp__mission-control__step', step: 1 })).text).toBe('fix: 0/2 done.')
+  const step = await $.tool.call({ tool: 'mcp__mission-control__step', input: { step: 2 } })
+  expect(step.text).toBe('fix: 1/2 done.')
+  expect((await $.tool.call({ tool: 'mcp__mission-control__step', input: { step: 'x' } })).deny).toContain('whole number')
+
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Text', text: /step 2\/2/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /tìm chỗ lỗi/ })).toBeDefined()
+  await ui.press({ key: 'tab-skills' })
+  expect(await ui.find({ type: 'Text', text: /Viết test/ })).toBeDefined()
+  await ui.press({ key: 'tab-history' })
+  expect(await ui.find({ type: 'Text', text: /sửa lỗi này/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a broken state store does not break a call', async ($, on) => {
+  on('state.get', () => {
+    throw new Error('no state')
+  })
+  on('tool.call', () => ({ result: { stdout: 'kept' } }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  expect(await $.turn.start({ text: 'x', turnId: 't1' })).toEqual({ turnId: 't1' })
+  expect((await $.tool.call({ tool: 'Bash', command: 'ls' })).result).toEqual({ stdout: 'kept' })
+})

@@ -1,0 +1,583 @@
+import type {
+  Agent, HookEvent, Message, OtherSession, RecentFile, Repo, Rule, Run, Session, Skill, Tab, View, Workflow,
+} from '../types'
+import { alertsOf } from './agents'
+import type { Alert, Limits } from './agents'
+import { elapsed, flow, flowList, ICON, sequence, sequenceList, timeline, TONE } from './diagrams'
+import { bar, clip, clipSegs, day, duration, flat, hour, line, pad, seg, segsWidth, tokens, width, wrap } from './format'
+import type { Seg, Tone } from './format'
+import { summarize } from './runs'
+import { countOf, hasReports, pipeline, stepOf } from './skills'
+import { phaseStats } from './workflow'
+import { changedLines, orderRepos } from './workspace'
+
+export type Model = {
+  session: Session
+  skills: readonly Skill[]
+  workflows: readonly Workflow[]
+  agents: readonly Agent[]
+  rules: readonly Rule[]
+  hooks: readonly HookEvent[]
+  repos: readonly Repo[]
+  files: readonly RecentFile[]
+  chat: readonly Message[]
+  runs: readonly Run[]
+  others: readonly OtherSession[]
+  view: View
+  now: number
+  limits: Limits
+  reviewLines: number
+}
+
+export type Action =
+  | { kind: 'view'; patch: Partial<View> }
+  | { kind: 'agent'; id: string }
+  | { kind: 'fill'; text: string }
+
+// One piece of a row; with an action it is a button.
+export type Item = { segs: Seg[]; action?: Action; key?: string }
+export type Row = Item[]
+
+export const WIDE = 72
+
+export const TABS: readonly { id: Tab; label: string }[] = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'workspace', label: 'Workspace' },
+  { id: 'history', label: 'History' },
+  { id: 'skills', label: 'Skills' },
+  { id: 'workflow', label: 'Workflow' },
+  { id: 'agents', label: 'Agents' },
+  { id: 'rules', label: 'Rules' },
+]
+
+const text = (segs: Seg[]): Row => [{ segs }]
+const blank: Row = text([seg(' ')])
+const note = (words: string, columns: number): Row[] => wrap(words, columns).map(one => text([seg(one, 'dim')]))
+
+const press = (segs: Seg[], columns: number, action: Action, key: string): Row => [
+  { segs: [...segs, seg(' '.repeat(Math.max(0, columns - segsWidth(segs))))], action, key },
+]
+
+const button = (label: string, action: Action, key: string): Item => ({ segs: [{ text: ` ${label} `, tone: 'normal', isInverse: true }], action, key })
+
+const withButton = (left: Seg[], one: Item, columns: number): Row => {
+  const room = columns - segsWidth(one.segs) - 1
+  const start = clipSegs(left, room)
+
+  return [{ segs: [...start, seg(' '.repeat(room - segsWidth(start) + 1))] }, one]
+}
+
+const section = (title: string, right: string, columns: number, rows: Row[], tone: Tone = 'dim'): Row[] => [
+  text(line([seg(title, 'normal', true)], columns, right === '' ? [] : [seg(right, tone)])),
+  text([seg('─'.repeat(columns), 'dim')]),
+  ...rows,
+  blank,
+]
+
+const switcher = <T extends string>(options: readonly (readonly [T, string])[], current: T, patch: (id: T) => Partial<View>): Row =>
+  options.flatMap(([id, label], index): Item[] => [
+    ...(index === 0 ? [] : [{ segs: [seg(' ')] }]),
+    id === current
+      ? { segs: [{ text: ` ${label} `, tone: 'run', isInverse: true }], action: { kind: 'view', patch: patch(id) }, key: `switch-${id}` }
+      : { segs: [seg(` ${label} `, 'dim')], action: { kind: 'view', patch: patch(id) }, key: `switch-${id}` },
+  ])
+
+export const runningAgents = (model: Model) => model.agents.filter(one => one.status === 'running' && one.id !== 'main')
+
+export const alerts = (model: Model): Alert[] => alertsOf(model.agents, model.now, model.limits)
+
+const stepLabel = (skill: Skill, index: number, total: number) => (hasReports(skill) ? `step ${Math.max(1, index + 1)}/${total}` : `≈ step ?/${total}`)
+
+const latestWorkflow = (model: Model) => model.workflows.findLast(one => one.status === 'running') ?? model.workflows.at(-1)
+
+const runningSkill = (model: Model) => model.skills.findLast(one => one.status === 'running')
+
+const flagsOf = (model: Model) => new Map(alerts(model).map(one => [one.agentId, one.kind.toLowerCase()]))
+
+// Read as "home → where the last edit was".
+const activeRepo = (model: Model) => model.repos.filter(one => one.edits > 0).sort((a, b) => b.at - a.at)[0] ?? model.repos.find(one => one.isHome)
+
+const header = (model: Model, columns: number): Row[] => {
+  const { session } = model
+  const home = (model.repos.find(one => one.isHome)?.name ?? session.cwd.split('/').at(-1)) || 'session'
+  const active = activeRepo(model)
+  const place = active === undefined ? '' : [active.isHome ? '' : active.name, active.branch].filter(Boolean).join(' · ')
+  const icon = session.isWorking ? seg('◐ ', 'run') : seg('○ ', 'dim')
+  const goal = session.goal === '' ? [] : [text([seg(clip(session.goal, columns))])]
+  const isOneLine = width(home) + width(place) + 5 <= columns
+
+  return isOneLine
+    ? [text(line([icon, seg(home, 'normal', true)], columns, [seg(place, 'dim')])), ...goal]
+    : [text(line([icon, seg(home, 'normal', true)], columns)), text([seg(clip(place, columns), 'dim')]), ...goal]
+}
+
+const tabs = (model: Model, columns: number): Row => {
+  const hasAlert = alerts(model).length > 0
+  const isWide = columns >= WIDE
+
+  return TABS.flatMap(({ id, label }, index): Item[] => {
+    const isCurrent = model.view.tab === id
+    const mark = id === 'agents' && hasAlert && !isCurrent ? '!' : ''
+    const words = isWide || isCurrent ? `${index + 1} ${label}` : `${index + 1}${mark}`
+
+    return [
+      ...(index === 0 ? [] : [{ segs: [seg(columns >= 75 ? '  ' : ' ')] }]),
+      {
+        segs: [isCurrent ? { text: isWide ? words : ` ${words} `, tone: 'run', isInverse: true, isBold: true } : seg(words, mark !== '' || (isWide && id === 'agents' && hasAlert) ? 'warn' : 'dim')],
+        action: { kind: 'view', patch: { tab: id } },
+        key: `tab-${id}`,
+      },
+    ]
+  })
+}
+
+const alertRows = (model: Model, columns: number): Row[] =>
+  alerts(model).flatMap(one => {
+    const icon = one.kind === 'Retry loop' ? '↻' : '!'
+    const open = button('Open', { kind: 'agent', id: one.agentId }, `alert-${one.key}`)
+
+    return columns >= WIDE
+      ? [withButton([seg(`${icon} `, 'warn'), seg(pad(one.kind, 11), 'warn', true), seg(one.text)], open, columns)]
+      : [withButton([seg(`${icon} `, 'warn'), seg(one.kind, 'warn', true)], open, columns), text(line([seg('  '), seg(one.text)], columns))]
+  })
+
+const overview = (model: Model, columns: number): Row[] => {
+  const isWide = columns >= WIDE
+  const found = alertRows(model, columns)
+  const kind = (word: string) => (isWide ? [seg(pad(word, 10), 'dim')] : [])
+  const running: Row[] = []
+  const add = (icon: string, tone: Tone, word: string, name: string, right: string, tab: Tab) =>
+    running.push(press(line([seg(`${icon} `, tone), ...kind(word), seg(name)], columns, [seg(right)]), columns, { kind: 'view', patch: { tab } }, `run-${word}`))
+
+  const skill = runningSkill(model)
+  if (skill !== undefined) {
+    const { index, total } = stepOf(skill)
+    add('◐', 'run', 'skill', skill.name, total > 0 ? stepLabel(skill, index, total) : elapsed(skill, model.now), 'skills')
+  }
+  const flowRun = model.workflows.findLast(one => one.status === 'running')
+  if (flowRun !== undefined) {
+    const phases = phaseStats(flowRun)
+    const index = phases.findLastIndex(one => one.status === 'running')
+    const phase = phases[index]
+    add('◐', 'run', 'workflow', phase === undefined ? flowRun.name : `${flowRun.name}: ${phase.name} ${phase.done}/${phase.total} agent`, `phase ${Math.max(1, index + 1)}/${phases.length || 1}`, 'workflow')
+  }
+  const live = runningAgents(model)
+  if (live.length > 0) add('◐', 'run', 'agent', live.map(one => one.name).join(', '), `${live.length} running`, 'agents')
+  const steps = pipeline(model.skills).slice(-6)
+  const lines = changedLines(model.repos)
+  const shouldReview = model.reviewLines > 0 && lines > model.reviewLines && !model.session.hasReviewed
+  const review = button('/code-review', { kind: 'fill', text: '/code-review' }, 'next-review')
+  const reason = `Diff ${lines} dòng, nên review trước khi tạo MR`
+  const recent = model.chat.slice(-3)
+
+  return [
+    ...(found.length > 0 ? section('Alerts', `${alerts(model).length} open`, columns, found, 'warn') : []),
+    ...section(
+      'Running',
+      model.session.turn > 0 ? `turn ${model.session.turn}${model.session.isWorking ? ` · ${duration(model.now - model.session.turnStartedAt)}` : ''}` : '',
+      columns,
+      running.length > 0 ? running : note('Chưa có gì chạy.', columns),
+    ),
+    ...(steps.length > 0
+      ? section(
+          'Skill pipeline',
+          `${model.skills.length}/${pipeline(model.skills).length}`,
+          columns,
+          steps.map(({ skill: one, name, index }) => {
+            const status = one?.status ?? 'pending'
+            const count = one === null ? 'planned' : one.steps.length > 0 ? countOf(one) : elapsed(one, model.now)
+            const segs = line([seg(`${ICON[status]} `, TONE[status]), seg(name, one === null ? 'dim' : 'normal')], columns, [seg(count, 'dim')])
+
+            return one === null ? text(segs) : press(segs, columns, { kind: 'view', patch: { tab: 'skills', skill: index } }, `pipe-${index}`)
+          }),
+        )
+      : []),
+    ...(recent.length > 0
+      ? section(
+          'Chat',
+          `${recent.length} gần nhất`,
+          columns,
+          recent.map((one, at) => {
+            const index = model.chat.length - recent.length + at
+
+            return press(messageLine(one, columns), columns, { kind: 'view', patch: { tab: 'history', history: 'chat', message: index } }, `recent-${index}`)
+          }),
+        )
+      : []),
+    ...(shouldReview
+      ? section(
+          'Next action',
+          '',
+          columns,
+          width(reason) + 16 <= columns ? [withButton([seg(reason)], review, columns)] : [...wrap(reason, columns).map(one => text([seg(one)])), [review]],
+        )
+      : []),
+  ]
+}
+
+const messageLine = (one: Message, columns: number, right: Seg[] = []) =>
+  line(
+    [
+      ...(columns >= WIDE ? [seg(pad(hour(one.at), 7), 'dim')] : []),
+      seg(pad(one.who, 8), one.who === 'You' ? 'info' : 'run', true),
+      seg(flat(one.text)),
+    ],
+    columns,
+    right,
+  )
+
+const workspace = (model: Model, columns: number): Row[] => {
+  const isWide = columns >= WIDE
+  const all = orderRepos(model.repos)
+  const trees = all.filter(one => one.repo.parent !== '').length
+  const rows = all.flatMap(({ repo, isNested }): Row[] => {
+    const indent = isNested ? '  ' : ''
+    const isActive = repo.edits > 0
+    const diff = repo.files > 0 ? `+${repo.added} -${repo.removed} · ${repo.files} file` : repo.branch === '' ? 'không có git' : 'clean'
+    const tags = [repo.isHome ? 'home' : '', repo.isPinned ? 'pinned' : '', isActive || repo.reads === 0 ? '' : 'chỉ đọc'].filter(Boolean)
+    const detail = [...(isWide ? [] : [repo.branch]), diff, ...tags].filter(Boolean).join(' · ')
+
+    return [
+      text(
+        line(
+          [seg(`${indent}${isActive ? '◐' : '○'} `, isActive ? 'run' : 'dim'), seg(repo.name, 'normal', !isNested)],
+          columns,
+          isWide ? [seg(clip(repo.branch, 34), 'info')] : [],
+        ),
+      ),
+      text(line([seg(`${indent}  ${detail}`, 'dim')], columns, [seg(`R ${repo.reads}  E ${repo.edits}`, isActive ? 'normal' : 'dim')])),
+    ]
+  })
+  const roots = new Map(model.repos.map(one => [one.root, one.name]))
+  const sessions: OtherSession[] = [
+    { id: model.session.id, name: model.repos.find(one => one.isHome)?.name ?? 'session', state: 'Session này', startedAt: model.session.turnStartedAt, at: model.now },
+    ...model.others,
+  ]
+
+  return [
+    ...section('Workspace', `${all.length - trees} repo · ${trees} worktree`, columns, [
+      ...(rows.length > 0 ? rows : note('Chưa đụng tới repo nào.', columns)),
+      [button('+ Add repo', { kind: 'fill', text: '/mc add ' }, 'add-repo')],
+    ]),
+    ...(model.files.length > 0
+      ? section(
+          'Recent files',
+          '',
+          columns,
+          model.files.slice(0, 6).map(one => {
+            const name = one.path.split('/').at(-1) ?? one.path
+            const right = isWide ? [seg(`${pad(roots.get(one.root) ?? '', 24)} ${hour(one.at)}`, 'dim')] : [seg(hour(one.at), 'dim')]
+
+            return text(line([seg(one.isEdit ? 'E ' : 'R ', one.isEdit ? 'warn' : 'info'), seg(name)], columns, right))
+          }),
+        )
+      : []),
+    ...section(
+      'Sessions',
+      `${sessions.length} đang mở`,
+      columns,
+      sessions.map(one => {
+        const isWaiting = one.state.startsWith('Waiting')
+
+        return text(
+          line(
+            [seg(isWaiting ? '! ' : '● ', isWaiting ? 'warn' : 'dim'), seg(isWide ? `${pad(one.name, 24)} ` : `${one.name} `), seg(one.state, 'dim')],
+            columns,
+            one.startedAt > 0 ? [seg(duration(model.now - one.startedAt), 'dim')] : [],
+          ),
+        )
+      }),
+    ),
+  ]
+}
+
+const history = (model: Model, columns: number): Row[] => {
+  const top = [switcher([['chat', 'Chat'], ['runs', 'Runs']] as const, model.view.history, id => ({ history: id })), blank]
+  if (model.view.history === 'chat') {
+    // The newest 40, oldest first; an opened message stays where it was.
+    const start = Math.max(0, model.chat.length - 40)
+    const rows = model.chat.slice(start).flatMap((one, at): Row[] => {
+      const index = start + at
+      const isOpen = model.view.message === index
+      const head = press(messageLine(one, columns, [seg(isOpen ? '▾' : '▸', 'dim')]), columns, { kind: 'view', patch: { message: isOpen ? -1 : index } }, `message-${index}`)
+      if (!isOpen) return [head]
+      const indent = columns >= WIDE ? 15 : 2
+
+      return [head, ...wrap(one.text, columns - indent, 60).map(words => text([seg(' '.repeat(indent)), seg(words)])), blank]
+    })
+
+    return [...top, ...section('Chat', `${model.chat.length} message`, columns, rows.length > 0 ? rows : note('Chưa có message nào.', columns))]
+  }
+
+  const isWide = columns >= WIDE
+  const all = summarize(model.runs).slice(0, 12)
+  const cells = (icon: Seg, type: string, name: Seg, last: string, average: string, diff: Seg) =>
+    text(
+      line([icon, ...(isWide ? [seg(pad(type, 10), 'dim')] : []), name], columns, [
+        seg(pad(last, 8, 'left')),
+        ...(isWide ? [seg(pad(average, 9, 'left'), 'dim')] : []),
+        { ...diff, text: pad(diff.text, 7, 'left') },
+      ]),
+    )
+  const bars = all.find(one => one.kind === 'workflow') ?? all.find(one => one.count > 1)
+  const same = bars === undefined ? [] : model.runs.filter(one => one.kind === bars.kind && one.name === bars.name).slice(-6).reverse()
+  const longest = Math.max(1, ...same.map(one => one.ms))
+  const room = Math.max(4, columns - 21)
+
+  return [
+    ...top,
+    ...section(
+      'Runs',
+      'so với trung bình',
+      columns,
+      all.length === 0
+        ? note('Chưa có lần chạy nào được ghi lại.', columns)
+        : [
+            cells(seg('  '), 'Type', seg('Name', 'dim'), 'Last', 'Avg', seg('Diff', 'dim')),
+            ...all.map(one =>
+              cells(
+                seg('✓ ', 'ok'),
+                one.kind,
+                seg(one.name),
+                duration(one.last),
+                duration(one.average),
+                one.percent === null ? seg('') : seg(`${one.percent > 0 ? '+' : ''}${one.percent}%`, one.percent > 10 ? 'warn' : one.percent < 0 ? 'ok' : 'dim'),
+              ),
+            ),
+          ],
+    ),
+    ...(bars === undefined || same.length < 2
+      ? []
+      : section(
+          `${bars.kind} ${bars.name}`,
+          `${bars.count} run · avg ${duration(bars.average)}`,
+          columns,
+          same.map(one =>
+            text(line([seg(`${day(one.at)}  `, 'dim'), seg('█'.repeat(Math.max(1, Math.round((one.ms / longest) * room))), 'ok')], columns, [seg(duration(one.ms))])),
+          ),
+        )),
+  ]
+}
+
+const skillsTab = (model: Model, columns: number): Row[] => {
+  const all = pipeline(model.skills)
+  if (all.length === 0) return section('Skills', '', columns, note('Session này chưa dùng skill nào.', columns))
+  const isWide = columns >= WIDE
+  const running = model.skills.findLastIndex(one => one.status === 'running')
+  const open = model.view.skill === -1 ? (running === -1 ? model.skills.length - 1 : running) : model.view.skill
+  const rows = all.flatMap(({ skill, name, index }): Row[] => {
+    if (skill === null) return [text(line([seg('○ '), seg(name, 'dim')], columns, [seg('planned  ', 'dim')]))]
+    const isOpen = index === open
+    const { done, total } = stepOf(skill)
+    const count = total > 0 ? countOf(skill) : elapsed(skill, model.now)
+    const right = [
+      ...(isWide && hasReports(skill) ? [seg(bar(done, total, 10), TONE[skill.status]), seg('  ')] : []),
+      seg(pad(count, 7, 'left')),
+      seg(isOpen ? ' ▾' : ' ▸', 'dim'),
+    ]
+    const head = press(
+      line([seg(`${ICON[skill.status]} `, TONE[skill.status]), seg(name, 'normal', true)], columns, right),
+      columns,
+      { kind: 'view', patch: { skill: isOpen ? -2 : index } },
+      `skill-${index}`,
+    )
+    if (!isOpen) return [head]
+    if (total === 0) return [head, ...note('  Skill này không liệt kê step.', columns)]
+
+    return [
+      head,
+      ...skill.steps.map((step, at) => {
+        const icon = step.isInferred && step.status !== 'pending' ? seg('≈ ', 'warn') : step.status === 'done' ? seg('● ', 'info') : seg(`${ICON[step.status]} `, TONE[step.status])
+        const time = step.startedAt === 0 ? '' : elapsed(step, model.now)
+
+        return text(
+          line([seg('  '), icon, seg(pad(String(at + 1), 3), 'dim'), seg(step.title, step.status === 'pending' ? 'dim' : 'normal', step.status === 'running')], columns, time === '' ? [] : [seg(time, 'dim')]),
+        )
+      }),
+      blank,
+    ]
+  })
+  const skill = runningSkill(model)
+  const { current, index, total } = skill === undefined ? { current: null, index: -1, total: 0 } : stepOf(skill)
+  const main = model.agents.find(one => one.id === 'main')
+  const set = model.skills.at(-1)?.set ?? ''
+
+  return [
+    ...section(set === '' ? 'Skills' : `Skill set: ${set}`, `${model.skills.length}/${all.length}`, columns, rows),
+    ...(current === null
+      ? []
+      : section('Current step', `${index + 1}/${total} · ${elapsed(current, model.now)}`, columns, [
+          ...wrap(current.title, columns).map(one => text([seg(one)])),
+          ...(main === undefined || main.lastTool === '' ? [] : [text(line([seg(`Last tool: ${main.lastTool}`, 'dim')], columns))]),
+        ])),
+    ...section('Step status', '', columns, [
+      text(line([seg('● ', 'info'), seg('Reported: Claude tự báo step')], columns)),
+      text(line([seg('≈ ', 'warn'), seg('Inferred: mod suy ra, có thể lệch')], columns)),
+    ]),
+  ]
+}
+
+const workflowTab = (model: Model, columns: number): Row[] => {
+  const run = latestWorkflow(model)
+  if (run === undefined) return section('Workflow', '', columns, note('Session này chưa chạy workflow nào.', columns))
+  const isWide = columns >= WIDE
+  const phases = phaseStats(run)
+  const perRow = isWide ? Math.min(4, Math.max(1, phases.length)) : 2
+  const size = Math.floor((columns - (perRow - 1)) / perRow)
+  const strips: Row[] = []
+  for (let at = 0; at < phases.length; at += perRow) {
+    const group = phases.slice(at, at + perRow)
+    const cells = (draw: (phase: (typeof phases)[number]) => Seg) =>
+      text(group.flatMap((phase, index) => [...(index === 0 ? [] : [seg(' ')]), { ...draw(phase), text: pad(draw(phase).text, size) }]))
+    strips.push(
+      cells(phase => seg('━'.repeat(size), TONE[phase.status])),
+      cells(phase => seg(`${ICON[phase.status]} ${phase.isInferred ? '≈ ' : ''}${phase.name}`, 'normal', true)),
+      cells(phase => seg(phase.total === 0 ? phase.status : `${phase.done}/${phase.total} · ${elapsed(phase, model.now)}`, 'dim')),
+    )
+  }
+  const live = run.agents.filter(one => one.status === 'running').length
+  const current = phases.findLastIndex(one => one.status === 'running')
+  const where = run.status === 'running' ? `Phase ${Math.max(1, current + 1)}/${phases.length || 1}` : run.status === 'done' ? 'Done' : 'Failed'
+  const flags = flagsOf(model)
+  const { diagram } = model.view
+  const drawn =
+    diagram === 'timeline'
+      ? timeline(run, flags, model.now, columns)
+      : diagram === 'flow'
+        ? isWide ? flow(run, flags, model.now, columns) : flowList(run, flags, model.now, columns)
+        : isWide ? sequence(run, model.now, columns) : sequenceList(run, model.now, columns)
+
+  return [
+    ...section(run.name, `${run.id.startsWith('wf_') ? `${run.id} · ` : ''}${elapsed(run, model.now)}`, columns, [
+      ...strips,
+      ...wrap(`${where} · ${run.agents.length - live} agent done · ${live} running`, columns).map(one => text([seg(one)])),
+    ]),
+    switcher([['timeline', 'Timeline'], ['flow', 'Flow'], ['sequence', 'Sequence']] as const, diagram, id => ({ diagram: id })),
+    blank,
+    ...drawn.map(text),
+    blank,
+  ]
+}
+
+const agentsTab = (model: Model, columns: number): Row[] => {
+  const live = runningAgents(model)
+  const over = model.agents.filter(one => one.status !== 'running' && one.id !== 'main')
+  const found = new Map(alerts(model).map(one => [one.agentId, one]))
+  const main = found.get('main')
+  const isWide = columns >= WIDE
+  const rows = [...live]
+    .sort((a, b) => Number(found.has(b.id)) - Number(found.has(a.id)))
+    .slice(0, 20)
+    .flatMap((one): Row[] => {
+      const alert = found.get(one.id)
+      const right = [...(isWide && one.tokens > 0 ? [seg(`${tokens(one.tokens)}  `, 'dim')] : []), seg(elapsed(one, model.now))]
+      const icon = alert === undefined ? seg('◐ ', 'run') : seg(alert.kind === 'Retry loop' ? '↻ ' : '! ', 'warn')
+
+      return [
+        press(line([icon, seg(one.name, 'normal', true)], columns, right), columns, { kind: 'agent', id: one.id }, `agent-${one.id}`),
+        ...(one.origin === '' && one.type === '' ? [] : [text(line([seg(`  ${one.origin || one.type}`, 'dim')], columns))]),
+        ...(alert !== undefined
+          ? [text(line([seg(`  ${alert.kind} · ${alert.text.slice(one.name.length + 2)}`, 'warn')], columns))]
+          : one.lastTool === '' ? [] : [text(line([seg(`  ${one.lastTool}`)], columns))]),
+        blank,
+      ]
+    })
+
+  return [
+    ...(main === undefined ? [] : section('Main', '', columns, [text(line([seg('! ', 'warn'), seg(main.kind, 'warn', true), seg(` ${main.text}`)], columns))])),
+    ...section('Running agents', `${live.length} running · ${over.length} done`, columns, rows.length > 0 ? rows.slice(0, -1) : note('Không có agent nào đang chạy.', columns)),
+    ...(over.length > 0
+      ? section(
+          'Completed',
+          '',
+          columns,
+          over
+            .sort((a, b) => b.endedAt - a.endedAt)
+            .slice(0, 10)
+            .map(one =>
+              text(
+                line(
+                  [seg(`${ICON[one.status]} `, TONE[one.status]), seg(isWide ? `${pad(one.name, 34)} ` : one.name), ...(isWide ? [seg(one.origin || one.type, 'dim')] : [])],
+                  columns,
+                  [seg(elapsed(one, model.now), 'dim')],
+                ),
+              ),
+            ),
+        )
+      : []),
+  ]
+}
+
+const rulesTab = (model: Model, columns: number): Row[] => [
+  ...section(
+    'Rules',
+    `${model.rules.length} file tìm thấy`,
+    columns,
+    model.rules.length === 0
+      ? note('Không thấy file CLAUDE.md hay rule nào.', columns)
+      : model.rules.map(one => text(line([seg('✓ ', 'ok'), seg(one.path)], columns, [seg(one.kind, 'dim')]))),
+  ),
+  ...section(
+    'Hooks by event',
+    'đã cấu hình',
+    columns,
+    model.hooks.length === 0
+      ? note('Chưa có hook nào trong settings.', columns)
+      : model.hooks.flatMap(one => [
+          text(line([seg('● ', 'info'), seg(one.event, 'normal', true)], columns, [seg(`${one.commands.length}`, 'dim')])),
+          text(line([seg(`  ${one.commands.join(', ')}`, 'dim')], columns)),
+        ]),
+  ),
+  ...note('Danh sách đọc từ file trên máy. Mod không theo dõi từng lần hook chạy.', columns),
+  blank,
+]
+
+const DRAW: Record<Tab, (model: Model, columns: number) => Row[]> = {
+  overview,
+  workspace,
+  history,
+  skills: skillsTab,
+  workflow: workflowTab,
+  agents: agentsTab,
+  rules: rulesTab,
+}
+
+// The head stays while the body scrolls under it.
+export const headRows = (model: Model, columns: number): Row[] => {
+  const size = Math.max(28, columns)
+
+  return [...header(model, size), blank, tabs(model, size), blank]
+}
+
+export const bodyRows = (model: Model, columns: number): Row[] => {
+  const size = Math.max(28, columns)
+
+  return [...DRAW[model.view.tab](model, size), text(line([seg('1-7 tab · Enter mở · /mc ẩn', 'dim')], size))]
+}
+
+export const rowWidth = (row: Row) => row.reduce((sum, one) => sum + segsWidth(one.segs), 0)
+
+export const hasNews = (model: Model) =>
+  runningSkill(model) !== undefined || model.workflows.some(one => one.status === 'running') || runningAgents(model).length > 0 || alerts(model).length > 0
+
+export const bandLine = (model: Model, columns: number): Seg[] | null => {
+  if (!hasNews(model)) return null
+  const isWide = columns >= WIDE
+  const parts: Seg[][] = []
+  const skill = runningSkill(model)
+  if (skill !== undefined) {
+    const { index, total } = stepOf(skill)
+    parts.push([seg('◐ ', 'run'), seg(clip(skill.name, isWide ? 32 : 18)), ...(total > 0 ? [seg(` ${stepLabel(skill, index, total)}`, 'dim')] : [])])
+  }
+  const run = model.workflows.findLast(one => one.status === 'running')
+  if (run !== undefined) {
+    const phases = phaseStats(run)
+    parts.push([seg('◐ ', 'run'), seg(clip(run.name, 20)), seg(` phase ${Math.max(1, phases.findLastIndex(one => one.status === 'running') + 1)}/${phases.length || 1}`, 'dim')])
+  }
+  const live = runningAgents(model).length
+  if (live > 0 && isWide) parts.push([seg(`${live} agent`)])
+  const count = alerts(model).length
+  const alert = count > 0 ? [seg(`! ${count} alert${count > 1 ? 's' : ''} `, 'warn', true)] : []
+
+  return line(parts.flatMap((one, index) => (index === 0 ? one : [seg('  '), ...one])), columns, [...alert, seg('/mc', 'dim')])
+}

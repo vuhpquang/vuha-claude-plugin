@@ -1,0 +1,669 @@
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, Register, RenderChildren } from 'claude-code'
+
+import type { Message, OtherSession, Repo, Rule, Run, RunKind } from '../types'
+import { addAgent, callEnded, callStarted, callText, endAgent, errorKeyOf, MAIN, newAgent, openCalls, patchAgent } from './agents'
+import { clip, flat } from './format'
+import type { Seg, Tone } from './format'
+import { configuredHooks, EMPTY_SESSION, EMPTY_VIEW, hooksOf, isReview, promptText, rulePlaces, shortPath } from './observe'
+import { addRuns, readRuns, RUNS_KEY } from './runs'
+import { fillSkill, finishSkills, INPUT_SCHEMA, parseReport, reportStep, settleSkills, skillPlaces, startSkill, stepOf, TOOL_DESCRIPTION, TOOL_NAME, typedSkill } from './skills'
+import { alerts, bandLine, bodyRows, hasNews, headRows, TABS } from './view'
+import type { Action, Model, Row } from './view'
+import { addWorkflowAgent, applyJournal, endWorkflow, endWorkflowAgent, nameWorkflow, startWorkflow } from './workflow'
+import { addFile, folderOf, newRepo, parseShortstat, parseStatus, touchesOf, upsertRepo } from './workspace'
+
+const PANE = 'mission-control'
+const TOOL = `mcp__mission-control__${TOOL_NAME}`
+const OTHER = 'session:'
+
+const session = atom({ plugin: 'mission-control', key: 'session' } as const, EMPTY_SESSION)
+const skills = atom({ plugin: 'mission-control', key: 'skills' } as const, [])
+const workflows = atom({ plugin: 'mission-control', key: 'workflows' } as const, [])
+const agents = atom({ plugin: 'mission-control', key: 'agents' } as const, [])
+const rules = atom({ plugin: 'mission-control', key: 'rules' } as const, [])
+const hooks = atom({ plugin: 'mission-control', key: 'hooks' } as const, [])
+const repos = atom({ plugin: 'mission-control', key: 'repos' } as const, [])
+const files = atom({ plugin: 'mission-control', key: 'files' } as const, [])
+const chat = atom({ plugin: 'mission-control', key: 'chat' } as const, [])
+const runs = atom({ plugin: 'mission-control', key: 'runs' } as const, [])
+const others = atom({ plugin: 'mission-control', key: 'others' } as const, [])
+const view = atom({ plugin: 'mission-control', key: 'view' } as const, EMPTY_VIEW)
+const now = atom({ plugin: 'mission-control', key: 'now' } as const, 0)
+
+const COLOR: Record<Tone, string | undefined> = {
+  normal: undefined,
+  dim: undefined,
+  run: 'claude',
+  ok: 'success',
+  warn: 'warning',
+  bad: 'error',
+  info: 'suggestion',
+}
+
+const numberOr = (value: unknown, fallback: number) => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : fallback)
+
+// An MCP call carries its arguments in `input`, or beside the call's own keys.
+const argumentsOf = (e: object): unknown => ('input' in e && typeof e.input === 'object' && e.input !== null ? e.input : e)
+
+// Watching must never cost the session anything: a failure here is dropped.
+const quietly = async (work: () => Promise<unknown>) => {
+  try {
+    await work()
+  } catch {
+    // The pane misses one update.
+  }
+}
+
+// Set from the options as the module registers.
+const config = { showBand: true, reviewLines: 300, limits: { stalledMs: 120000, stalledShellMs: 600000, retryCount: 3 } }
+
+// Bookkeeping a reload may lose: the state above is what is drawn.
+const calls = new Map<string, { agentId: string; tool: string }>()
+const asks = new Map<string, string>()
+const folders = new Map<string, string>()
+const stale = new Set<string>()
+const offsets = new Map<string, number>()
+const noted = new Set<string>()
+const outputAt = new Map<string, number>()
+let isTicking = false
+let beatAt = 0
+let gitAt = 0
+
+const model = async ($: EngineInterface): Promise<Model> => ({
+  session: await read($, session),
+  skills: await read($, skills),
+  workflows: await read($, workflows),
+  agents: await read($, agents),
+  rules: await read($, rules),
+  hooks: await read($, hooks),
+  repos: await read($, repos),
+  files: await read($, files),
+  chat: await read($, chat),
+  runs: await read($, runs),
+  others: await read($, others),
+  view: await read($, view),
+  now: await read($, now),
+  limits: config.limits,
+  reviewLines: config.reviewLines,
+})
+
+const openOf = (agentId: string) => openCalls([...calls.values()].filter(one => one.agentId === agentId).map(one => one.tool))
+
+// ------------------------------------------------------------- runs
+
+const record = async ($: EngineInterface, added: readonly Run[]) => {
+  if (added.length === 0) return
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const stored = await $.store.get(RUNS_KEY, { isVersioned: true })
+    const next = addRuns(readRuns(stored.value), added)
+    const { isSet } = await $.store.set(RUNS_KEY, next, { ifVersion: stored.version })
+    if (isSet) {
+      await update($, runs, () => next)
+
+      return
+    }
+  }
+}
+
+const runOf = (kind: RunKind, name: string, startedAt: number, at: number): Run => ({ kind, name: clip(flat(name), 60), ms: Math.max(0, at - startedAt), at })
+
+// ------------------------------------------------------------- repos
+
+const addRepo = async ($: EngineInterface, folder: string, patch: (repo: Repo) => Repo, isKept: boolean) => {
+  const at = await $.clock.now()
+  let root = folders.get(folder)
+  if (root === undefined || !(await read($, repos)).some(one => one.root === root)) {
+    const found = await $.process
+      .run(['git', '-C', folder, 'rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir'], { timeoutMs: 5000 })
+      .catch(() => null)
+    const [top = '', common = ''] = found?.exitCode === 0 ? found.stdout.trim().split('\n') : []
+    if (top === '' && !isKept) {
+      folders.set(folder, '')
+
+      return ''
+    }
+    root = top || folder
+    folders.set(folder, root)
+    stale.add(root)
+    await update($, repos, list => upsertRepo(list, newRepo(root ?? folder, common, at), patch))
+
+    return root
+  }
+  if (root !== '') await update($, repos, list => list.map(one => (one.root === root ? patch({ ...one, at }) : one)))
+
+  return root
+}
+
+const measure = async ($: EngineInterface) => {
+  for (const root of [...stale]) {
+    stale.delete(root)
+    // Looking takes no lock and starts no helper the repository names.
+    const git = ['git', '--no-optional-locks', '-c', 'core.fsmonitor=false', '-C', root]
+    const status = await $.process.run([...git, 'status', '--porcelain=v2', '--branch'], { timeoutMs: 10000 }).catch(() => null)
+    if (status?.exitCode !== 0) continue
+    const diff = await $.process.run([...git, 'diff', 'HEAD', '--shortstat', '--no-ext-diff', '--no-textconv'], { timeoutMs: 10000 }).catch(() => null)
+    const found = { ...parseStatus(status.stdout), ...parseShortstat(diff?.exitCode === 0 ? diff.stdout : '') }
+    await update($, repos, list => list.map(one => (one.root === root ? { ...one, ...found } : one)))
+  }
+}
+
+// ------------------------------------------------------------- workflows
+
+// The run's files are written by the engine, in a form it does not document:
+// without them the phases stay as guessed.
+const follow = async ($: EngineInterface, at: number) => {
+  for (const run of await read($, workflows)) {
+    if (run.status !== 'running' || run.dir === '') continue
+    const from = offsets.get(run.callId) ?? 0
+    const text = await $.fs.read(`${run.dir}/journal.jsonl`, { offset: from, length: 4 * 1024 * 1024 }).catch(() => '')
+    const whole = text.slice(0, text.lastIndexOf('\n') + 1)
+    if (whole !== '') {
+      await update($, workflows, list => list.map(one => (one.callId === run.callId ? applyJournal(one, whole, at) : one)))
+      offsets.set(run.callId, from + new TextEncoder().encode(whole).length)
+    }
+    const end = `${run.dir.split('/').slice(0, -3).join('/')}/workflows/${run.id}.json`
+    if (!(await $.fs.exists(end).catch(() => false))) continue
+    const status = /"status"\s*:\s*"(\w+)"/.exec((await $.fs.read(end).catch(() => '')).replace(/"(script|result)"\s*:\s*"(?:\\.|[^"\\])*"/g, ''))?.[1]
+    if (status === 'running') continue
+    const isOver = status === undefined || status === 'completed'
+    await update($, workflows, list => list.map(one => (one.callId === run.callId ? endWorkflow(one, isOver ? 'done' : 'failed', at) : one)))
+    if (isOver) await record($, [runOf('workflow', run.name, run.startedAt, at)])
+  }
+}
+
+// ------------------------------------------------------------- the clock
+
+const beat = async ($: EngineInterface, at: number) => {
+  const state = await model($)
+  const waiting = alerts(state).find(one => one.kind === 'Permission')
+  const mine: OtherSession = {
+    id: state.session.id,
+    name: state.repos.find(one => one.isHome)?.name ?? 'session',
+    state: waiting !== undefined ? 'Waiting: permission' : state.session.isWorking ? 'Working' : 'Idle',
+    startedAt: state.session.turnStartedAt,
+    at,
+  }
+  if (mine.id !== '') await $.store.set(OTHER + mine.id, mine)
+  const found: OtherSession[] = []
+  for (const key of await $.store.keys()) {
+    if (!key.startsWith(OTHER) || key === OTHER + mine.id) continue
+    const one = (await $.store.get(key)) as OtherSession | undefined
+    if (typeof one?.at !== 'number') continue
+    if (at - one.at > 24 * 3600 * 1000) await $.store.delete(key)
+    else if (at - one.at < 100 * 1000) found.push(one)
+  }
+  await update($, others, () => found)
+}
+
+const tick = async ($: EngineInterface) => {
+  if (isTicking) return
+  isTicking = true
+  try {
+    const at = await $.clock.now()
+    for (const [id, seen] of outputAt) {
+      await update($, agents, list => patchAgent(list, id, one => (one.lastAt < seen ? { ...one, lastAt: seen } : one)))
+    }
+    outputAt.clear()
+    const before = await model($)
+    const isLive = before.session.isWorking || hasNews(before)
+    if (isLive) await update($, now, () => at)
+    if (before.workflows.some(one => one.status === 'running')) await quietly(() => follow($, at))
+    if (stale.size > 0 && at - gitAt >= 3000) {
+      gitAt = at
+      await quietly(() => measure($))
+    }
+    if (at - beatAt >= 30000) {
+      beatAt = at
+      await quietly(() => beat($, at))
+    }
+    if (!isLive) return
+    for (const alert of alerts({ ...before, now: at })) {
+      if (noted.has(alert.key)) continue
+      noted.add(alert.key)
+      // The engine asks the main conversation's permissions on screen already.
+      if (alert.kind !== 'Permission' || alert.agentId !== MAIN) $.ui.toast(`${alert.kind} · ${alert.text}`, { timeoutMs: 8000 })
+    }
+  } finally {
+    isTicking = false
+  }
+}
+
+const say = async ($: EngineInterface, who: Message['who'], text: string) => {
+  if (text.trim() === '') return
+  const at = await $.clock.now()
+  await update($, chat, list => [...list, { who, text: text.trim().slice(0, 4000), at }].slice(-200))
+}
+
+const settled = async ($: EngineInterface, call: { agentId: string; callId: string; tool: string; input: Record<string, unknown> }, error: string) => {
+  const id = call.agentId
+  const at = await $.clock.now()
+  calls.delete(call.callId)
+  const isAsk = asks.get(id) === call.callId
+  if (isAsk) asks.delete(id)
+  await update($, agents, list =>
+    patchAgent(list, id, one => ({ ...callEnded(one, error, openOf(id), at), permission: isAsk ? '' : one.permission })),
+  )
+  if (error !== '') return
+  for (const touch of touchesOf(call.tool, call.input)) {
+    const root = await addRepo(
+      $,
+      folderOf(touch),
+      one => ({ ...one, reads: one.reads + (touch.isFile && !touch.isEdit ? 1 : 0), edits: one.edits + (touch.isEdit ? 1 : 0) }),
+      false,
+    )
+    if (touch.isFile) await update($, files, list => addFile(list, { path: touch.path, root, isEdit: touch.isEdit, at }))
+    if (touch.isEdit && root !== '') stale.add(root)
+  }
+  if (call.tool === 'Bash') for (const one of await read($, repos)) if (one.isHome || one.edits > 0) stale.add(one.root)
+}
+
+const findRules = async ($: EngineInterface) => {
+  const { cwd } = await read($, session)
+  const home = (await $.env.get('HOME')) ?? ''
+  const root = (await $.env.get('CLAUDE_CONFIG_DIR')) ?? ''
+  const found: Rule[] = []
+  for (const one of rulePlaces(cwd, home, root)) {
+    if (await $.fs.exists(one.path).catch(() => false)) found.push({ path: shortPath(one.path, cwd, home), kind: one.kind })
+  }
+  const list = await $.fs.list(`${cwd}/.claude/rules`).catch(() => [])
+  for (const one of list) if (one.name.endsWith('.md')) found.push({ path: `.claude/rules/${one.name}`, kind: 'Rule' })
+  await update($, rules, () => found)
+}
+
+const skillText = async ($: EngineInterface, id: string) => {
+  const { cwd } = await read($, session)
+  const home = (await $.env.get('HOME')) ?? ''
+  const config = (await $.env.get('CLAUDE_CONFIG_DIR')) ?? `${home}/.claude`
+  const installed: unknown = await $.fs
+    .read(`${config}/plugins/installed_plugins.json`)
+    .then(text => JSON.parse(text) as unknown)
+    .catch(() => null)
+  for (const place of skillPlaces(id, { cwd, home, config }, installed)) {
+    if (await $.fs.exists(place).catch(() => false)) return $.fs.read(place).catch(() => '')
+  }
+
+  return ''
+}
+
+const skillStarted = async ($: EngineInterface, id: string) => {
+  const at = await $.clock.now()
+  const before = await read($, skills)
+  if (isReview(id)) await update($, session, one => ({ ...one, hasReviewed: true }))
+  if (before.some(one => one.id === id && one.status === 'running')) return
+  await update($, skills, list => startSkill(list, id, '', at))
+  const text = await skillText($, id)
+  if (text !== '') await update($, skills, list => fillSkill(list, id, text))
+  await record($, finishSkills(before.filter(one => one.status === 'running'), at).map(one => runOf('skill', one.name, one.startedAt, at)))
+}
+
+const workflowStarted = async ($: EngineInterface, callId: string, input: Record<string, unknown>, response: Record<string, unknown>) => {
+  const word = (value: unknown) => (typeof value === 'string' ? value : '')
+  const id = word(response.runId)
+  if (id === '') return
+  const path = word(response.scriptPath) || word(input.scriptPath)
+  const script = word(input.script) || (path === '' ? '' : await $.fs.read(path).catch(() => ''))
+  const at = await $.clock.now()
+  await update($, workflows, list => {
+    const known = list.find(one => one.callId === callId || one.id === id)
+    const next = nameWorkflow(known ?? startWorkflow(callId, '', '', at), { id, name: word(response.workflowName), dir: word(response.transcriptDir), script })
+
+    return known === undefined ? [...list, next].slice(-10) : list.map(one => (one === known ? next : one))
+  })
+  const name = (await read($, workflows)).find(one => one.id === id)?.name ?? ''
+  await update($, agents, list => list.map(one => (one.runId === id ? { ...one, origin: `workflow: ${name}` } : one)))
+}
+
+const act = async ($: EngineInterface, action: Action) => {
+  if (action.kind === 'view') {
+    await update($, view, one => ({ ...one, ...action.patch }))
+    const at = await $.clock.now()
+    await update($, now, () => at)
+  } else if (action.kind === 'fill') {
+    await $.prompt.fill({ text: action.text })
+  } else {
+    const shown = await $.ui.view(action.id === MAIN ? {} : { agentId: action.id })
+    if (shown.deny !== undefined) $.ui.toast(`Không mở được agent: ${shown.deny}`)
+  }
+}
+
+export const register: Register = (on, options) => {
+  config.showBand = options.showBand !== false
+  config.reviewLines = numberOr(options.reviewLines, 300)
+  config.limits = {
+    stalledMs: numberOr(options.stalledSeconds, 120) * 1000,
+    stalledShellMs: numberOr(options.stalledShellSeconds, 600) * 1000,
+    retryCount: numberOr(options.retryCount, 3),
+  }
+
+  // ------------------------------------------------------------- session
+
+  on('session.start', async ($, e, next) => {
+    const started = await next(e)
+    await $.command.register({ name: 'mc', description: 'Mission Control: show or hide the pane, or pin a repo', argumentHint: '[add|remove <path>]' })
+    await $.tool.register({ name: TOOL_NAME, description: TOOL_DESCRIPTION, inputSchema: INPUT_SCHEMA, isDeferred: false, isConcurrencySafe: true })
+    await quietly(async () => {
+      const [id, cwd] = [await $.session.id(), await $.session.cwd()]
+      await update($, session, one => ({ ...one, id, cwd }))
+      await update($, now, () => Date.now())
+      await addRepo($, cwd, one => ({ ...one, isHome: true }), true)
+    })
+    await quietly(async () => {
+      const found = configuredHooks(await $.settings.read())
+      await update($, hooks, () => hooksOf(found))
+    })
+    await quietly(() => findRules($))
+    await quietly(async () => {
+      const stored = readRuns(await $.store.get(RUNS_KEY))
+      await update($, runs, () => stored)
+    })
+    await quietly(async () => {
+      if ((await read($, chat)).length > 0) return
+      const past = (await $.session.messages()).flatMap((one): Message[] => {
+        const text = one.role === 'user' ? promptText(one.text) : one.text.trim()
+
+        return text === '' ? [] : [{ who: one.role === 'user' ? 'You' : 'Claude', text: text.slice(0, 4000), at: 0 }]
+      })
+      await update($, chat, list => (list.length > 0 ? list : past.slice(-100)))
+    })
+    $.clock.every(1000, () => void quietly(() => tick($)))
+
+    return started
+  })
+
+  on('session.end', async ($, e, next) => {
+    await quietly(async () => {
+      const { id } = await read($, session)
+      if (id !== '') await $.store.delete(OTHER + id)
+      if (e.reason !== 'clear' && e.reason !== 'resume') return
+      for (const one of [calls, asks, offsets, noted, outputAt]) one.clear()
+      await update($, session, one => ({ ...EMPTY_SESSION, id: one.id, cwd: one.cwd }))
+      await update($, skills, () => [])
+      await update($, workflows, () => [])
+      await update($, agents, () => [])
+      await update($, chat, () => [])
+      await update($, files, () => [])
+      await update($, view, () => EMPTY_VIEW)
+    })
+
+    return next(e)
+  })
+
+  // ------------------------------------------------------------- turns
+
+  on('turn.start', async ($, e, next) => {
+    await quietly(async () => {
+      const at = await $.clock.now()
+      if (e.agentId !== undefined) return
+      const text = promptText(e.text)
+      const id = await $.session.id()
+      await update($, session, one => ({
+        ...one,
+        id,
+        turn: one.turn + 1,
+        turnStartedAt: at,
+        isWorking: true,
+        goal: text === '' ? one.goal : clip(flat(text), 200),
+      }))
+      await update($, now, () => at)
+      await update($, agents, list => [
+        ...list.filter(one => one.id !== MAIN),
+        newAgent({ id: MAIN, name: 'main', type: '', origin: '', runId: '' }, at),
+      ])
+      await say($, 'You', text)
+      if (!text.startsWith('/')) return
+      const known = (await $.command.list()).filter(one => one.source !== 'builtin').map(one => one.name)
+      const typed = typedSkill(text, known)
+      if (typed !== '') await skillStarted($, typed)
+    })
+
+    return next(e)
+  })
+
+  on('turn.step', async function* ($, e, next) {
+    const id = e.agentId ?? MAIN
+    await quietly(async () => {
+      const at = await $.clock.now()
+      asks.delete(id)
+      // A finished agent that takes a step was resumed.
+      await update($, agents, list =>
+        patchAgent(list, id, one => ({ ...one, status: 'running', endedAt: 0, lastAt: at, permission: '' })),
+      )
+    })
+    const stream = next(e)
+    for await (const chunk of stream) {
+      outputAt.set(id, Date.now())
+      yield chunk
+    }
+    const result = await stream.result
+    await quietly(async () => {
+      const used = result.usage?.output_tokens
+      if (typeof used === 'number') await update($, agents, list => patchAgent(list, id, one => ({ ...one, tokens: one.tokens + used })))
+    })
+
+    return result
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    const done = await next(e)
+    await quietly(async () => {
+      const at = await $.clock.now()
+      const id = e.agentId ?? MAIN
+      const hasFailed = e.reason !== 'answer'
+      for (const [call, one] of calls) if (one.agentId === id) calls.delete(call)
+      asks.delete(id)
+      outputAt.delete(id)
+      const agent = (await read($, agents)).find(one => one.id === id)
+      await update($, agents, list => patchAgent(list, id, one => endAgent(one, hasFailed, at)))
+      if (id !== MAIN) {
+        if (agent?.runId) await update($, workflows, list => list.map(one => endWorkflowAgent(one, id, hasFailed, at)))
+        else if (agent !== undefined && !hasFailed) await record($, [runOf('agent', agent.type || 'agent', agent.startedAt, at)])
+
+        return
+      }
+      await update($, session, one => ({ ...one, isWorking: false }))
+      await update($, now, () => at)
+      await say($, 'Claude', e.answer)
+      const { over } = settleSkills(await read($, skills), at)
+      if (over.length > 0) {
+        await update($, skills, list => settleSkills(list, at).skills)
+        await record($, over.map(one => runOf('skill', one.name, one.startedAt, at)))
+      }
+      for (const one of await read($, repos)) if (one.isHome || one.edits > 0) stale.add(one.root)
+    })
+
+    return done
+  })
+
+  // ------------------------------------------------------------- skills
+
+  on('tool.call', { tool: TOOL }, async ($, e) => {
+    const report = parseReport(argumentsOf(e))
+    if (report === null) return { deny: 'Step not shown: `step` must be a whole number from 1.' }
+    const at = await $.clock.now()
+    const { found } = reportStep(await read($, skills), report, at)
+    if (found === null) return { result: { ok: false }, text: 'No skill is in progress; nothing to show.' }
+    await update($, skills, list => reportStep(list, report, at).skills)
+    if (found.status === 'done') await record($, [runOf('skill', found.name, found.startedAt, at)])
+    const { done, total } = stepOf(found)
+
+    return { result: { ok: true, done, total }, text: `${found.name}: ${done}/${total} done.` }
+  }).catch(() => ({ deny: 'Mission Control could not store the step; carry on without it.' }))
+
+  // ------------------------------------------------------------- agents
+
+  on('agent.spawn', async ($, e, next) => {
+    const started = await next(e)
+    await quietly(async () => {
+      if (started.deny !== undefined || started.agentId === undefined) return
+      const id = started.agentId
+      const at = await $.clock.now()
+      const run = e.workflow
+      if (run !== undefined) {
+        const callId = e.tool_use_id || run.runId
+        await update($, workflows, list => {
+          const known = list.find(one => one.callId === callId || one.id === run.runId)
+          const base = known ?? { ...startWorkflow(callId, '', '', at), id: run.runId }
+          const joined = addWorkflowAgent(base, id, e.description, at)
+
+          return known === undefined ? [...list, joined].slice(-10) : list.map(one => (one === known ? joined : one))
+        })
+      }
+      const flow = run === undefined ? undefined : (await read($, workflows)).find(one => one.id === run.runId || one.callId === e.tool_use_id)
+      const skill = (await read($, skills)).findLast(one => one.status === 'running')
+      const origin = flow !== undefined ? `workflow: ${flow.name}` : skill !== undefined ? `skill: ${skill.name}` : ''
+      await update($, agents, list =>
+        addAgent(list, newAgent({ id, name: e.name ?? e.description, type: e.subagentType, origin, runId: run?.runId ?? '' }, at)),
+      )
+    })
+
+    return started
+  })
+
+  on('tool.check', async ($, e, next) => {
+    const callId = e.tool_use_id
+    const id = e.agentId ?? MAIN
+    if (callId !== undefined) {
+      await quietly(async () => {
+        const input = (e.input ?? {}) as Record<string, unknown>
+        calls.set(callId, { agentId: id, tool: e.tool })
+        const at = await $.clock.now()
+        await update($, agents, list => patchAgent(list, id, one => callStarted(one, callText(e.tool, input), openOf(id), at)))
+      })
+    }
+    const verdict = await next(e)
+    if (callId !== undefined && verdict.decision === 'ask') {
+      await quietly(async () => {
+        asks.set(id, callId)
+        const text = callText(e.tool, (e.input ?? {}) as Record<string, unknown>)
+        await update($, agents, list => patchAgent(list, id, one => ({ ...one, permission: text })))
+      })
+    }
+
+    return verdict
+  })
+
+  // Only a shell command runs long enough after a yes for the alert to linger.
+  on('tool.run', { tool: 'Bash' }, async ($, e, next) => {
+    const id = e.agentId ?? MAIN
+    if (asks.get(id) === e.tool_use_id) {
+      asks.delete(id)
+      await quietly(() => update($, agents, list => patchAgent(list, id, one => ({ ...one, permission: '' }))))
+    }
+
+    return next(e)
+  })
+
+  on('tool.call', async ($, e, next) => {
+    const answer = await next(e)
+    if (String(e.tool) === TOOL) return answer
+    await quietly(async () => {
+      const input = e as unknown as Record<string, unknown>
+      const hasFailed = answer.deny !== undefined || answer.isError === true
+      const said = answer.deny ?? (typeof answer.text === 'string' ? answer.text : '')
+      await settled($, { agentId: e.agentId ?? MAIN, callId: e.tool_use_id, tool: e.tool, input }, hasFailed ? errorKeyOf(e.tool, said) : '')
+      if (hasFailed) return
+      if (e.tool === 'Workflow') await workflowStarted($, e.tool_use_id, input, (answer.result ?? {}) as Record<string, unknown>)
+      if (e.tool === 'Skill' && e.agentId === undefined && typeof input.skill === 'string') await skillStarted($, input.skill)
+    })
+
+    return answer
+  })
+
+  // ------------------------------------------------------------- the person
+
+  on('command.run', { command: 'mc' }, async ($, e) => {
+    const [verb = '', ...rest] = e.args.trim().split(/\s+/)
+    if (verb === 'add' || verb === 'remove') {
+      const home = (await $.env.get('HOME')) ?? ''
+      const { cwd } = await read($, session)
+      const typed = rest.join(' ').replace(/^~(?=\/|$)/, home).replace(/(.)\/+$/, '$1')
+      if (typed === '') return { text: `Usage: /mc ${verb} <path>` }
+      const path = typed.startsWith('/') ? typed : `${cwd}/${typed}`
+      if (verb === 'remove') {
+        const known = (await read($, repos)).find(one => one.root === path || one.name === typed)
+        if (known === undefined) return { text: `Không có repo ${typed} trong Workspace.` }
+        await update($, repos, list => (known.isHome ? list.map(one => (one === known ? { ...one, isPinned: false } : one)) : list.filter(one => one.root !== known.root)))
+
+        return { text: `Đã bỏ ${known.name} khỏi Workspace.` }
+      }
+      const stat = await $.fs.stat(path).catch(() => null)
+      if (stat?.kind !== 'dir') return { text: `Không thấy thư mục ${path}.` }
+      const root = await addRepo($, path, one => ({ ...one, isPinned: true }), true)
+
+      return { text: `Đã ghim ${root.split('/').at(-1) ?? root}.` }
+    }
+    if (verb !== '') return { text: 'Usage: /mc, /mc add <path>, /mc remove <path>' }
+    if ((await $.ui.panes()).some(one => one.id === PANE)) {
+      await $.ui.close({ id: PANE })
+
+      return { text: 'Mission Control closed.' }
+    }
+    const at = await $.clock.now()
+    await update($, now, () => at)
+    const opened = await $.ui.open({ id: PANE, title: 'Mission Control', focus: true })
+
+    return { text: opened.isPlaced ? 'Mission Control open. Phím 1-7 đổi tab, Esc về ô nhập.' : `Pane chưa hiện được: ${opened.reason}` }
+  })
+
+  // A Button's own `hotkey` would draw its digit a second time.
+  on('ui.key', { component: 'Pane', requestId: PANE, key: ['1', '2', '3', '4', '5', '6', '7'] }, async ($, e, next) => {
+    const tab = TABS[Number(e.key) - 1]
+    if (tab === undefined) return next(e)
+    await act($, { kind: 'view', patch: { tab: tab.id } })
+
+    return {}
+  })
+
+  // ------------------------------------------------------------- drawing
+
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    const below = await next(e)
+    if (!config.showBand || e.props.hasSurvey || (await $.ui.panes()).some(one => one.id === PANE)) return below
+    const segs = bandLine(await model($), Math.max(20, (e.props.bodyColumns ?? 80) - 2))
+    if (segs === null) return below
+    const { Box, Text } = $.ui.resolve(e)
+
+    return (
+      <Box flexDirection="column">
+        <Box paddingX={1}>
+          <Text wrap="truncate-end">
+            {segs.map(one => (
+              <Text color={COLOR[one.tone]} dimColor={one.tone === 'dim'} bold={one.isBold ?? false}>{one.text}</Text>
+            ))}
+          </Text>
+        </Box>
+        {below}
+      </Box>
+    )
+  }).catch(($, e, next) => next(e))
+
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const { Box, Button, Text } = $.ui.resolve(e)
+    const columns = e.props.bodyColumns
+    const state = await model($)
+
+    const paint = (segs: readonly Seg[]): RenderChildren =>
+      segs.map(one => (
+        <Text color={COLOR[one.tone]} dimColor={one.tone === 'dim'} bold={one.isBold ?? false} inverse={one.isInverse ?? false}>{one.text}</Text>
+      ))
+    const draw = (row: Row) => (
+      <Box flexDirection="row" height={1} flexShrink={0}>
+        {row.map(item => {
+          const { action } = item
+          if (action === undefined) return <Box flexShrink={0}><Text wrap="truncate-end">{paint(item.segs)}</Text></Box>
+          const key = item.key ?? ''
+
+          return <Button key={key} plain onPress={() => act($, action)}>{paint(item.segs)}</Button>
+        })}
+      </Box>
+    )
+
+    return (
+      <Box flexDirection="column" width={columns}>
+        <Box flexDirection="column" flexShrink={0}>{headRows(state, columns).map(draw)}</Box>
+        <Box flexDirection="column" overflowY="scroll">{bodyRows(state, columns).map(draw)}</Box>
+      </Box>
+    )
+  })
+}

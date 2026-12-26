@@ -1,0 +1,41 @@
+{
+  "name": "mission-control",
+  "version": "0.1.0",
+  "description": "A pane that shows what the session is doing: skills and their steps, workflow phases, agents, alerts, repos, chat, rules and hooks",
+  "author": {
+    "name": "vu.ha"
+  },
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "showBand": {
+      "type": "boolean",
+      "title": "Show the summary above the prompt",
+      "description": "One line with the running skill, workflow, agents and alerts while the pane is closed.",
+      "default": true
+    },
+    "stalledSeconds": {
+      "type": "number",
+      "title": "Stalled after (seconds)",
+      "description": "Alert when a running agent has produced nothing for this long; 0 turns it off.",
+      "default": 120
+    },
+    "stalledShellSeconds": {
+      "type": "number",
+      "title": "Stalled after, in a shell command (seconds)",
+      "description": "The same, while the agent is inside a shell command such as a build or a test run.",
+      "default": 600
+    },
+    "retryCount": {
+      "type": "number",
+      "title": "Retry loop after (errors)",
+      "description": "Alert when one agent gets the same error from the same tool this many times in a row; 0 turns it off.",
+      "default": 3
+    },
+    "reviewLines": {
+      "type": "number",
+      "title": "Suggest a review after (changed lines)",
+      "description": "Suggest /code-review when a repository in the workspace has more changed lines than this; 0 turns it off.",
+      "default": 300
+    }
+  }
+}
