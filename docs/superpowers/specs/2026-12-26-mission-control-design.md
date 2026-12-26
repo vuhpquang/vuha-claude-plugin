@@ -1,0 +1,83 @@
+# Mission Control: thiết kế
+
+Trạng thái: chờ duyệt. Mockup giao diện đã duyệt ngày 2026-12-26.
+
+## Mục đích
+
+Một pane cạnh khung chat, nhìn vào là biết session đang làm gì: skill nào, step mấy, workflow tới phase nào, agent nào đang kẹt, đang đụng vào repo nào.
+
+- **Có:** 7 tab (Overview, Workspace, History, Skills, Workflow, Agents, Rules) và một dòng tóm tắt trên ô nhập khi đóng pane.
+- **Không làm:** chi phí, context, danh sách permission check (flightdeck và `context-bar` đã có); điều khiển hay dừng agent.
+- **Coi là hỏng nếu:** làm chậm hoặc đổi kết quả tool call, hoặc hiện tiến độ đoán mà không ghi là đoán.
+
+## Hướng làm
+
+| Hướng | Được | Mất |
+| --- | --- | --- |
+| **Mod mới `mods/mission-control` (chọn)** | Đúng ý, cùng cấu trúc với các mod trong repo | Tự viết phần theo dõi agent |
+| Fork flightdeck | Có sẵn thẻ agent | Phải gộp mỗi lần bản gốc cập nhật; thiếu skill, rule, hook, phase |
+| Mở rộng `steps-panel` | Ít code nhất | Biến một mod nhỏ thành mod to, người chỉ cần checklist phải gánh theo |
+
+`steps-panel` giữ nguyên, vẫn lo plan chung. Mission Control chỉ theo dõi step bên trong skill.
+
+## Dữ liệu lấy từ đâu
+
+| Phần | Nguồn | Giới hạn |
+| --- | --- | --- |
+| Skill, skill set | `skill.prompt`: tên, nội dung; step đọc từ heading đánh số và checklist | Skill không có cấu trúc thì chỉ hiện tên và thời gian. Skill "planned" lấy từ tên skill được nhắc trong nội dung |
+| Step đang chạy | Tool `step` do mod đăng ký, Claude tự gọi | Không có báo cáo thì suy từ tool call và ghi `≈` |
+| Workflow | `tool.call` của `Workflow` (đọc `meta.phases` trong script), `agent.spawn` có `workflow.runId` và `agentIndex` | Engine không nói agent thuộc phase nào. File kết quả của run có thông tin này, cần thử xem có đọc được lúc đang chạy không |
+| Agent | `agent.spawn`, `turn.step`, `tool.call`, `turn.complete`, ghép theo `agentId` | `$.agent.list()` không gồm agent của workflow |
+| Rule | `classic.InstructionsLoaded`: file, lý do nạp, glob | |
+| Hook | `classic.*`: đo thời gian `next(e)`, đọc `block`; tên hook từ settings | Chỉ đo được theo event, không tách từng hook |
+| Workspace | Đường dẫn trong `tool.call`, gom theo git root; `git worktree list`, `git status` | Chỉ thấy repo đã đụng tới hoặc đã ghim |
+| Chat | `$.session.messages()` | Không lưu ra ngoài session |
+| Runs, session khác | `$.store`: tên, loại, thời gian; mỗi session ghi heartbeat | Chỉ thấy session có cài mod |
+
+Mọi hook chỉ quan sát và luôn trả nguyên kết quả của `next(e)`. Mod không gọi mạng. `$.store` không giữ prompt hay nội dung file.
+
+## Alerts
+
+| Loại | Điều kiện mặc định |
+| --- | --- |
+| Permission | Có yêu cầu quyền đang chờ |
+| Stalled | 2 phút không có output; 10 phút nếu đang chạy một lệnh shell |
+| Retry loop | Cùng tool, cùng lỗi, 3 lần liên tiếp trong một agent |
+
+Các ngưỡng chỉnh trong `/config`. Alert tự mất khi agent chạy tiếp. Mỗi alert chỉ toast một lần.
+
+`Next action` dùng luật cố định, không gọi model: diff trên 300 dòng mà chưa review thì gợi ý `/code-review`.
+
+## Co giãn theo độ rộng
+
+Chọn layout theo `bodyColumns` của pane:
+
+| Độ rộng | Tab | Nội dung |
+| --- | --- | --- |
+| Từ 72 cột | Đủ tên | Đủ cột; Flow và Sequence vẽ sơ đồ |
+| Dưới 72 cột | Số, chỉ tab đang mở có tên; tab có alert thêm `!` | Bỏ cột phụ; alert xuống 2 dòng; phase xếp 2x2; Flow thành cột dọc; Sequence thành danh sách `A → B` |
+
+Nhãn tab và nút không bao giờ xuống dòng. Chữ dài thì cắt bằng `…`. Nội dung cao hơn pane thì cuộn.
+
+## Lệnh
+
+- `/mc`: mở hoặc đóng pane
+- `/mc add <path>`, `/mc remove <path>`: ghim hoặc bỏ ghim repo
+- Phím `1` đến `7` khi pane đang focus: chuyển tab
+
+## Thứ tự làm
+
+1. Thử hai điểm chưa chắc: phase của agent lúc workflow đang chạy, và hai session cùng ghi `$.store`.
+2. Khung pane, tab, co giãn, Overview, dòng tóm tắt.
+3. Skills và tool `step`; Agents và Alerts.
+4. Workflow: Timeline, Flow, Sequence.
+5. Workspace, History, Rules.
+
+Nếu bước 1 không lấy được phase: gán agent theo thứ tự phase trong script và ghi `≈`. Nếu `$.store` không dùng chung được: bỏ phần session khác, giữ Runs.
+
+## Kiểm tra
+
+- Unit test cho phần thuần: đọc step từ skill, gom repo, phát hiện stalled và retry, tính trung bình.
+- Test render pane ở 36, 50, 72 và 100 cột: không dòng nào vượt độ rộng, nhãn tab nằm trên một dòng.
+- Test mọi hook trả nguyên kết quả của `next(e)`, kể cả khi mod lỗi.
+- `claude plugin validate`, `tsc`, rồi chạy thật với một workflow nhỏ.
