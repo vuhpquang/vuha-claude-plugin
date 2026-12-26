@@ -10,7 +10,7 @@ test('no row of any tab is wider than the pane, and no row breaks a line', () =>
   for (const columns of [28, 36, 50, 71, 72, 100, 160]) {
     for (const { id } of TABS) {
       for (const diagram of ['timeline', 'flow', 'sequence'] as const) {
-        for (const history of ['chat', 'runs'] as const) {
+        for (const history of ['chat', 'runs', 'resume'] as const) {
           const model = full()
           const shown = { ...model, view: { ...model.view, tab: id, diagram, history } }
           for (const row of [...headRows(shown, columns), ...expandedRows(shown, columns)]) {

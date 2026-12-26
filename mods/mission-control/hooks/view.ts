@@ -1,5 +1,5 @@
 import type {
-  Agent, Backlog, HookEvent, Message, OtherSession, Plan, PlanStep, RecentFile, Repo, Rule, Run, Session, Skill, Tab, Task, View, Workflow,
+  Agent, Backlog, HookEvent, Message, OtherSession, PastSession, Plan, PlanStep, RecentFile, Repo, Rule, Run, Session, Skill, Tab, Task, View, Workflow,
 } from '../types'
 import { alertsOf } from './agents'
 import type { Alert, Limits } from './agents'
@@ -30,6 +30,7 @@ export type Model = {
   atlas: { root: string; files: number }
   runs: readonly Run[]
   others: readonly OtherSession[]
+  resumable: readonly PastSession[]
   view: View
   now: number
   limits: Limits
@@ -494,7 +495,7 @@ const workspace = (model: Model, columns: number): Row[] => {
 }
 
 const history = (model: Model, columns: number): Row[] => {
-  const top = [switcher([['chat', 'Chat'], ['runs', 'Runs']] as const, model.view.history, id => ({ history: id })), blank]
+  const top = [switcher([['chat', 'Chat'], ['runs', 'Runs'], ['resume', 'Resume']] as const, model.view.history, id => ({ history: id })), blank]
   if (model.view.history === 'chat') {
     // The newest 40, oldest first; an opened message stays where it was.
     const start = Math.max(0, model.chat.length - 40)
@@ -509,6 +510,26 @@ const history = (model: Model, columns: number): Row[] => {
     })
 
     return [...top, ...section('Chat', `${model.chat.length} message`, columns, rows.length > 0 ? rows : note('Chưa có message nào.', columns))]
+  }
+
+  if (model.view.history === 'resume') {
+    // Each saved session of this project; the button types its resume into the prompt, and the person sends it.
+    // Text on the left; on the right the time, then the Resume button. The time keeps its room, so the title is what gets cut.
+    const rows = model.resumable.flatMap((one): Row[] => {
+      const title = seg(one.title === '' ? one.id.slice(0, 8) : one.title, one.title === '' ? 'dim' : 'normal')
+      const when = seg(`${day(one.at)} ${hour(one.at)}`, 'dim')
+      const action = button('Resume', { kind: 'fill', text: `/resume ${one.id}` }, `resume-${one.id}`)
+      const room = Math.max(0, columns - segsWidth(action.segs) - width(when.text) - 3)
+      const start = clipSegs([title], room)
+
+      return [[{ segs: [...start, seg(' '.repeat(Math.max(1, room - segsWidth(start) + 1))), when, seg('  ')] }, action]]
+    })
+
+    return [
+      ...top,
+      ...section('Resume', `${model.resumable.length} session`, columns, rows.length > 0 ? rows : note('Project này chưa có session nào đã lưu.', columns)),
+      ...(rows.length > 0 ? note('Bấm Resume sẽ điền /resume vào ô nhập; nhấn Enter để mở.', columns) : []),
+    ]
   }
 
   const isWide = columns >= WIDE

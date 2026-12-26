@@ -9,6 +9,7 @@ import { CHECKLISTS, compareIds, DEFAULT_STATUSES, EMPTY_BACKLOG, MAX_TASKS, par
 import { clip, fitting, flat, scopeOf, segsWidth } from './format'
 import type { Seg, Tone } from './format'
 import { moves } from './motion'
+import { firstPrompt, HEAD_BYTES, idOf } from './resume'
 import { configuredHooks, EMPTY_SESSION, EMPTY_VIEW, hooksOf, isReview, promptText, rulePlaces, shortPath } from './observe'
 import { parsePlan, PLAN_INPUT_SCHEMA, PLAN_TOOL_DESCRIPTION, PLAN_TOOL_NAME, summary } from './plan'
 import { addRuns, readRuns, RUNS_KEY } from './runs'
@@ -37,6 +38,7 @@ const backlog = atom({ plugin: 'mission-control', key: 'backlog' } as const, EMP
 const atlas = atom({ plugin: 'mission-control', key: 'atlas' } as const, { root: '', at: 0 })
 const runs = atom({ plugin: 'mission-control', key: 'runs' } as const, [])
 const others = atom({ plugin: 'mission-control', key: 'others' } as const, [])
+const resumable = atom({ plugin: 'mission-control', key: 'resumable' } as const, [])
 const view = atom({ plugin: 'mission-control', key: 'view' } as const, EMPTY_VIEW)
 const now = atom({ plugin: 'mission-control', key: 'now' } as const, 0)
 
@@ -129,6 +131,7 @@ const model = async ($: EngineInterface): Promise<Model> => ({
   atlas: await mapped($),
   runs: await read($, runs),
   others: await read($, others),
+  resumable: await read($, resumable),
   // A session begun under an older version stored fewer fields.
   view: { ...EMPTY_VIEW, ...(await read($, view)) },
   now: await read($, now),
@@ -313,6 +316,26 @@ const load = async ($: EngineInterface) => {
   })
   await quietly(() => findRules($))
   await quietly(() => readBacklog($))
+  await quietly(async () => {
+    // The transcripts of this project sit in one folder, one file per session.
+    const { transcriptPath } = await $.session.info()
+    const folder = transcriptPath.slice(0, transcriptPath.lastIndexOf('/'))
+    const current = `${(await read($, session)).id}.jsonl`
+    const entries = (await $.fs.list(folder))
+      .filter(one => one.kind === 'file' && one.name.endsWith('.jsonl') && one.name !== current)
+      .sort((a, b) => b.mtimeMs - a.mtimeMs)
+      .slice(0, 8)
+    const found = await Promise.all(
+      entries.map(async one => ({
+        id: idOf(one.name),
+        // One unreadable transcript keeps its row, without a title.
+        title: await $.fs.read(`${folder}/${one.name}`, { offset: 0, length: HEAD_BYTES }).then(firstPrompt, () => ''),
+        at: one.mtimeMs,
+        size: one.size,
+      })),
+    )
+    await update($, resumable, () => found)
+  })
   await quietly(async () => {
     const stored = readRuns(await $.store.get(RUNS_KEY))
     await update($, runs, () => stored)

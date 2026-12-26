@@ -42,6 +42,7 @@ export const full = (): Model => {
     chat: [{ who: 'You', text: LONG, at: AT }, { who: 'Claude', text: `${LONG}\n\n${LONG}`, at: AT }],
     runs: [1, 2, 3].map(index => ({ kind: 'workflow' as const, name: LONG, ms: index * 60000, at: AT })),
     others: [{ id: 'o', name: LONG, state: 'Waiting: permission', startedAt: AT - 1000, at: AT }],
+    resumable: [{ id: '0f3c9a2e-1111-4a5b-9c8d-7e6f5a4b3c2d', title: 'sửa lỗi build iOS', at: AT - 3600000, size: 4096 }],
     view: { ...EMPTY_VIEW, message: 1, task: 'TASK-1', isDoneShown: true },
     now: AT,
     limits: { stalledMs: 120000, stalledShellMs: 600000, retryCount: 3 },

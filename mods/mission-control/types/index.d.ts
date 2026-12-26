@@ -102,6 +102,9 @@ export type Run = { kind: RunKind; name: string; ms: number; at: number }
 
 export type OtherSession = { id: string; name: string; state: string; startedAt: number; at: number }
 
+/** A saved session of this project, as the transcript folder holds it. */
+export type PastSession = { id: string; title: string; at: number; size: number }
+
 export type PlanStatus = 'pending' | 'in_progress' | 'done'
 
 export type PlanStep = {
@@ -141,7 +144,7 @@ export type Tab = 'overview' | 'plan' | 'workspace' | 'history' | 'skills' | 'wo
 export type View = {
   tab: Tab
   diagram: 'timeline' | 'flow' | 'sequence'
-  history: 'chat' | 'runs'
+  history: 'chat' | 'runs' | 'resume'
   /** Index of the open skill; -1 follows the running one, -2 is none. */
   skill: number
   /** Index of the open message, -1 for none. */
@@ -182,6 +185,8 @@ declare module 'claude-code' {
       atlas: { root: string; at: number }
       runs: Run[]
       others: OtherSession[]
+      /** The project's saved sessions, newest first, the running one left out. */
+      resumable: PastSession[]
       view: View
       /** The time drawings count from; moves once a second while something runs. */
       now: number
