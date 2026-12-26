@@ -103,3 +103,23 @@ test('/mc shows a pane that waits undrawn on a narrow terminal, and closes a sho
   await $.command.run({ command: 'mc', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 90 } })
   expect(did).toEqual(['open', 'close'])
 })
+
+test('a session put in place by /clear is read again', async ($, on) => {
+  let id = 's1'
+  const clock = mock.clock(on)
+  mock.store(on)
+  mock.env(on, { HOME: '/u' })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.id', () => ({ value: id }))
+  on('session.cwd', () => ({ value: `/w/${id}` }))
+  on('command.register', () => ({ value: { command: 'mc' } }))
+  on('tool.register', () => ({ value: { tool: 'mcp__mission-control__step' } }))
+  on('ui.panes', () => ({ value: [] }))
+  on('ui.open', () => ({ value: { isPlaced: true as const } }))
+  await $.session.start({ cwd: '/w/s1', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ type: 'Text', text: /w\/s1/ })).toBeDefined()
+  id = 's2'
+  await clock.advance(1100)
+  expect(await ui.find({ type: 'Text', text: /w\/s2/ })).toBeDefined()
+})

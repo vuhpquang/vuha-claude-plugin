@@ -218,6 +218,36 @@ const beat = async ($: EngineInterface, at: number) => {
   await update($, others, () => found)
 }
 
+// What is known of the session before its first turn. `/clear` and `/resume` put
+// another session, with nothing kept yet, under a mod that already started.
+const load = async ($: EngineInterface) => {
+  await quietly(async () => {
+    const [id, cwd] = [await $.session.id(), await $.session.cwd()]
+    await update($, session, one => ({ ...one, id, cwd }))
+    await update($, now, () => Date.now())
+    await addRepo($, cwd, one => ({ ...one, isHome: true }), true)
+  })
+  await quietly(async () => {
+    const found = configuredHooks(await $.settings.read())
+    await update($, hooks, () => hooksOf(found))
+  })
+  await quietly(() => findRules($))
+  await quietly(() => readBacklog($))
+  await quietly(async () => {
+    const stored = readRuns(await $.store.get(RUNS_KEY))
+    await update($, runs, () => stored)
+  })
+  await quietly(async () => {
+    if ((await read($, chat)).length > 0) return
+    const past = (await $.session.messages()).flatMap((one): Message[] => {
+      const text = one.role === 'user' ? promptText(one.text) : one.text.trim()
+
+      return text === '' || text === '/clear' ? [] : [{ who: one.role === 'user' ? 'You' : 'Claude', text: text.slice(0, 4000), at: 0 }]
+    })
+    await update($, chat, list => (list.length > 0 ? list : past.slice(-100)))
+  })
+}
+
 const tick = async ($: EngineInterface) => {
   if (isTicking) return
   isTicking = true
@@ -227,6 +257,12 @@ const tick = async ($: EngineInterface) => {
       await update($, agents, list => patchAgent(list, id, one => (one.lastAt < seen ? { ...one, lastAt: seen } : one)))
     }
     outputAt.clear()
+    if ((await read($, session)).id !== (await $.session.id())) {
+      for (const one of [calls, asks, offsets, noted, folders]) one.clear()
+      beatAt = 0
+      gitAt = 0
+      await load($)
+    }
     const before = await model($)
     const isLive = before.session.isWorking || hasNews(before)
     if (isLive) await update($, now, () => at)
@@ -434,31 +470,7 @@ export const register: Register = (on, options) => {
       const isFirst = (await read($, session)).id === ''
       if (options.openOnStart !== false && isFirst && e.isInteractive) await $.ui.open({ id: PANE, title: 'Mission Control' })
     })
-    await quietly(async () => {
-      const [id, cwd] = [await $.session.id(), await $.session.cwd()]
-      await update($, session, one => ({ ...one, id, cwd }))
-      await update($, now, () => Date.now())
-      await addRepo($, cwd, one => ({ ...one, isHome: true }), true)
-    })
-    await quietly(async () => {
-      const found = configuredHooks(await $.settings.read())
-      await update($, hooks, () => hooksOf(found))
-    })
-    await quietly(() => findRules($))
-    await quietly(() => readBacklog($))
-    await quietly(async () => {
-      const stored = readRuns(await $.store.get(RUNS_KEY))
-      await update($, runs, () => stored)
-    })
-    await quietly(async () => {
-      if ((await read($, chat)).length > 0) return
-      const past = (await $.session.messages()).flatMap((one): Message[] => {
-        const text = one.role === 'user' ? promptText(one.text) : one.text.trim()
-
-        return text === '' ? [] : [{ who: one.role === 'user' ? 'You' : 'Claude', text: text.slice(0, 4000), at: 0 }]
-      })
-      await update($, chat, list => (list.length > 0 ? list : past.slice(-100)))
-    })
+    await load($)
     $.clock.every(1000, () => void quietly(() => tick($)))
 
     return started
@@ -490,10 +502,8 @@ export const register: Register = (on, options) => {
       const at = await $.clock.now()
       if (e.agentId !== undefined) return
       const text = promptText(e.text)
-      const id = await $.session.id()
       await update($, session, one => ({
         ...one,
-        id,
         turn: one.turn + 1,
         turnStartedAt: at,
         isWorking: true,
@@ -749,7 +759,7 @@ export const register: Register = (on, options) => {
 
     const paint = (segs: readonly Seg[]): RenderChildren =>
       segs.map(one => (
-        <Text color={COLOR[one.tone]} dimColor={one.tone === 'dim'} bold={one.isBold ?? false} inverse={one.isInverse ?? false}>{one.text}</Text>
+        <Text color={COLOR[one.tone]} dimColor={one.tone === 'dim'} bold={one.isBold ?? false} inverse={one.isInverse ?? false} {...(one.isChip === true ? { backgroundColor: 'subtle' as const } : {})}>{one.text}</Text>
       ))
     const draw = (row: Row) => (
       <Box flexDirection="row" height={1} flexShrink={0}>

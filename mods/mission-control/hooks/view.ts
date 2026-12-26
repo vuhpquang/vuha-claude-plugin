@@ -72,12 +72,17 @@ const withButton = (left: Seg[], one: Item, columns: number): Row => {
   return [{ segs: [...start, seg(' '.repeat(room - segsWidth(start) + 1))] }, one]
 }
 
-const section = (title: string, right: string, columns: number, rows: Row[], tone: Tone = 'dim'): Row[] => [
-  text(line([seg(title, 'normal', true)], columns, right === '' ? [] : [seg(right, tone)])),
-  text([seg('─'.repeat(columns), 'dim')]),
-  ...rows,
-  blank,
-]
+// The heading sits in its own rule: `Chat ─────────── 3 gần nhất`.
+const section = (title: string, right: string, columns: number, rows: Row[], tone: Tone = 'dim'): Row[] => {
+  const end = right === '' ? '' : ` ${clip(right, Math.floor(columns / 2))}`
+  const name = clip(title, columns - width(end) - 4)
+
+  return [
+    text([seg(name, tone === 'warn' ? 'warn' : 'info', true), seg(` ${'─'.repeat(Math.max(0, columns - width(name) - width(end) - 1))}`, 'dim'), seg(end, tone)]),
+    ...rows,
+    blank,
+  ]
+}
 
 const switcher = <T extends string>(options: readonly (readonly [T, string])[], current: T, patch: (id: T) => Partial<View>): Row =>
   options.flatMap(([id, label], index): Item[] => [
@@ -102,34 +107,58 @@ const flagsOf = (model: Model) => new Map(alerts(model).map(one => [one.agentId,
 // Read as "home → where the last edit was".
 const activeRepo = (model: Model) => model.repos.filter(one => one.edits > 0).sort((a, b) => b.at - a.at)[0] ?? model.repos.find(one => one.isHome)
 
+const diffOf = (repo: Repo): Seg[] =>
+  repo.files > 0
+    ? [seg(`+${repo.added}`, 'ok'), seg(' '), seg(`-${repo.removed}`, 'bad'), seg(` · ${repo.files} file`, 'dim')]
+    : [seg(repo.files < 0 ? 'chưa đo diff' : 'clean', 'dim')]
+
+// The end of a path says the most, so a long one loses its start.
+const shortPath = (path: string, columns: number) => {
+  const parts = path.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, '~').split('/')
+  let from = 0
+  const shown = () => (from === 0 ? parts : ['…', ...parts.slice(from)]).join('/')
+  while (width(shown()) > columns && from < parts.length - 1) from += 1
+
+  return clip(shown(), columns)
+}
+
 const header = (model: Model, columns: number): Row[] => {
   const { session } = model
-  const home = (model.repos.find(one => one.isHome)?.name ?? session.cwd.split('/').at(-1)) || 'session'
+  const home = model.repos.find(one => one.isHome)
+  const name = (home?.name ?? session.cwd.split('/').at(-1)) || 'session'
   const active = activeRepo(model)
-  const place = active === undefined ? '' : [active.isHome ? '' : active.name, active.branch].filter(Boolean).join(' · ')
+  const elsewhere = active === undefined || active.isHome ? '' : `→ ${[active.name, active.branch].filter(Boolean).join(' · ')}`
+  const branch = home === undefined || home.branch === '' ? '' : `⑂ ${home.branch}`
   const icon = session.isWorking ? seg('◐ ', 'run') : seg('○ ', 'dim')
-  const goal = session.goal === '' ? [] : [text([seg(clip(session.goal, columns))])]
-  const isOneLine = width(home) + width(place) + 5 <= columns
+  const isOneLine = width(name) + width(branch) + 3 <= columns
+  const diff = home === undefined || home.branch === '' ? [] : diffOf(home)
+  const folder = shortPath(session.cwd, columns - segsWidth(diff) - 3)
 
-  return isOneLine
-    ? [text(line([icon, seg(home, 'normal', true)], columns, [seg(place, 'dim')])), ...goal]
-    : [text(line([icon, seg(home, 'normal', true)], columns)), text([seg(clip(place, columns), 'dim')]), ...goal]
+  return [
+    ...(isOneLine
+      ? [text(line([icon, seg(name, 'normal', true)], columns, [seg(branch, 'info')]))]
+      : [text(line([icon, seg(name, 'normal', true)], columns)), text(line([seg('  '), seg(branch, 'info')], columns))]),
+    ...(folder === '' ? [] : [text(line([seg('  '), seg(folder, 'dim')], columns, diff))]),
+    ...(elsewhere === '' ? [] : [text(line([seg('  '), seg(elsewhere, 'run')], columns))]),
+    ...(session.goal === '' ? [] : [text(line([seg('  '), seg(session.goal)], columns))]),
+  ]
 }
 
 const tabs = (model: Model, columns: number): Row => {
   const hasAlert = alerts(model).length > 0
   const named = TABS.reduce((sum, one) => sum + width(one.label) + 2, 0) + TABS.length - 1
   const isWide = columns >= named
+  const edge = columns >= named + 2 * TABS.length ? ' ' : ''
 
   return TABS.flatMap(({ id, label }, index): Item[] => {
     const isCurrent = model.view.tab === id
-    const mark = id === 'agents' && hasAlert && !isCurrent ? '!' : ''
-    const words = isWide || isCurrent ? `${index + 1} ${label}` : `${index + 1}${mark}`
+    const isAlert = id === 'agents' && hasAlert && !isCurrent
+    const words = isWide ? `${edge}${index + 1} ${label}${edge}` : isCurrent ? ` ${index + 1} ${label} ` : `${index + 1}${isAlert ? '!' : ''}`
 
     return [
-      ...(index === 0 ? [] : [{ segs: [seg(columns >= named + TABS.length - 1 ? '  ' : ' ')] }]),
+      ...(index === 0 ? [] : [{ segs: [seg(' ')] }]),
       {
-        segs: [isCurrent ? { text: isWide ? words : ` ${words} `, tone: 'run', isInverse: true, isBold: true } : seg(words, mark !== '' || (isWide && id === 'agents' && hasAlert) ? 'warn' : 'dim')],
+        segs: [isCurrent ? { text: words, tone: 'run', isInverse: true, isBold: true } : { text: words, tone: isAlert ? 'warn' : 'normal', isChip: isWide }],
         action: { kind: 'view', patch: { tab: id } },
         key: `tab-${id}`,
       },
@@ -264,7 +293,9 @@ const overview = (model: Model, columns: number): Row[] => {
   const shouldReview = model.reviewLines > 0 && lines > model.reviewLines && !model.session.hasReviewed
   const review = button('/code-review', { kind: 'fill', text: '/code-review' }, 'next-review')
   const reason = `Diff ${lines} dòng, nên review trước khi tạo MR`
-  const recent = model.chat.slice(-3)
+  const recent = model.chat.slice(-4)
+  const tasks = columnsOf(model.backlog).flatMap(one => (one.kind === 'done' ? [] : one.tasks.map(task => ({ task, isActive: one.kind === 'active' }))))
+  const past = summarize(model.runs).slice(0, 3)
 
   return [
     ...(found.length > 0 ? section('Alerts', `${alerts(model).length} open`, columns, found, 'warn') : []),
@@ -273,8 +304,30 @@ const overview = (model: Model, columns: number): Row[] => {
       'Running',
       model.session.turn > 0 ? `turn ${model.session.turn}${model.session.isWorking ? ` · ${duration(model.now - model.session.turnStartedAt)}` : ''}` : '',
       columns,
-      running.length > 0 ? running : note('Chưa có gì chạy.', columns),
+      running.length > 0
+        ? running
+        : [text(line([seg(model.session.isWorking ? '◐ ' : '○ ', model.session.isWorking ? 'run' : 'dim'), seg(model.session.isWorking ? 'Claude đang làm, chưa gọi skill, workflow hay agent' : 'Đang rảnh', 'dim')], columns))],
     ),
+    // One repo alone is in the header already.
+    ...(model.repos.length > 1 || model.files.length > 0
+      ? section('Workspace', `${model.repos.length} repo · ${model.others.length + 1} session`, columns, [
+          ...(model.repos.length > 1 ? orderRepos(model.repos).slice(0, 4) : []).map(({ repo }) =>
+            press(
+              line(
+                [seg(repo.edits > 0 ? '◐ ' : '○ ', repo.edits > 0 ? 'run' : 'dim'), seg(isWide ? pad(repo.name, 24) : repo.name), ...(isWide ? [seg(` ${repo.branch}`, 'info')] : [])],
+                columns,
+                diffOf(repo),
+              ),
+              columns,
+              { kind: 'view', patch: { tab: 'workspace' } },
+              `repo-${repo.root}`,
+            ),
+          ),
+          ...model.files.slice(0, 4).map(one =>
+            text(line([seg(one.isEdit ? 'E ' : 'R ', one.isEdit ? 'warn' : 'dim'), seg(one.path.split('/').at(-1) ?? one.path, 'dim')], columns, [seg(hour(one.at), 'dim')])),
+          ),
+        ])
+      : []),
     ...(steps.length > 0
       ? section(
           'Skill pipeline',
@@ -289,6 +342,21 @@ const overview = (model: Model, columns: number): Row[] => {
           }),
         )
       : []),
+    ...(tasks.length > 0
+      ? section(
+          'Backlog',
+          `${tasks.length} open`,
+          columns,
+          tasks.slice(0, 3).map(({ task, isActive }) =>
+            press(
+              line([seg(isActive ? '◐ ' : '○ ', isActive ? 'run' : 'dim'), ...(isWide ? [seg(pad(task.id, 10), 'dim')] : []), seg(task.title)], columns, task.priority === 'high' ? [seg('high', 'warn')] : []),
+              columns,
+              { kind: 'view', patch: { tab: 'plan', task: task.id } },
+              `next-${task.id}`,
+            ),
+          ),
+        )
+      : []),
     ...(recent.length > 0
       ? section(
           'Chat',
@@ -299,6 +367,21 @@ const overview = (model: Model, columns: number): Row[] => {
 
             return press(messageLine(one, columns), columns, { kind: 'view', patch: { tab: 'history', history: 'chat', message: index } }, `recent-${index}`)
           }),
+        )
+      : []),
+    ...(past.length > 0
+      ? section(
+          'Runs',
+          'lần gần nhất',
+          columns,
+          past.map(one =>
+            press(
+              line([seg('✓ ', 'ok'), ...(isWide ? [seg(pad(one.kind, 10), 'dim')] : []), seg(one.name)], columns, [seg(duration(one.last)), ...(isWide ? [seg(`  avg ${duration(one.average)}`, 'dim')] : [])]),
+              columns,
+              { kind: 'view', patch: { tab: 'history', history: 'runs' } },
+              `past-${one.kind}-${one.name}`,
+            ),
+          ),
         )
       : []),
     ...(shouldReview

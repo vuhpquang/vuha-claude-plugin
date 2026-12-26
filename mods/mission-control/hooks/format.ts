@@ -3,7 +3,7 @@
 
 export type Tone = 'normal' | 'dim' | 'run' | 'ok' | 'warn' | 'bad' | 'info'
 
-export type Seg = { text: string; tone: Tone; isBold?: boolean; isInverse?: boolean }
+export type Seg = { text: string; tone: Tone; isBold?: boolean; isInverse?: boolean; isChip?: boolean }
 
 // Control characters, and the marks that turn a row's direction: a file's words
 // could use them to steer the terminal or to show other than what they say.
