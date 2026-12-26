@@ -307,13 +307,21 @@ const readTasks = async ($: EngineInterface, folder: string, shown: string) => {
   return { tasks: found, total: entries.length }
 }
 
+// A file or folder that truly lies in the project: a link may lead out of it.
+const isInside = async ($: EngineInterface, root: string, path: string, kind: 'file' | 'dir', maxSize = Infinity) => {
+  const [top, one] = await Promise.all([root, path].map(each => $.fs.stat(each, { resolve: true }).catch(() => null)))
+  if (top?.realPath === undefined || one?.realPath === undefined) return false
+
+  return one.kind === kind && one.size <= maxSize && one.realPath.startsWith(`${top.realPath.replace(/\/$/, '')}/`)
+}
+
 const readBacklog = async ($: EngineInterface) => {
   const root = (await read($, repos)).find(one => one.isHome)?.root ?? (await read($, session)).cwd
   if (root === '') return
-  const settings = async (path: string) => ((await $.fs.exists(path).catch(() => false)) ? parseConfig(await $.fs.read(path).catch(() => '')) : null)
+  const settings = async (path: string) => ((await isInside($, root, path, 'file', 64 * 1024)) ? parseConfig(await $.fs.read(path).catch(() => '')) : null)
   const top = await settings(`${root}/backlog.config.yml`)
   for (const folder of [top?.folder ?? '', 'backlog', '.backlog']) {
-    if (folder === '' || !(await $.fs.exists(`${root}/${folder}/tasks`).catch(() => false))) continue
+    if (folder === '' || !(await isInside($, root, `${root}/${folder}/tasks`, 'dir'))) continue
     const config = top ?? (await settings(`${root}/${folder}/config.yml`))
     const source = `${folder}/tasks`
     const found = await readTasks($, `${root}/${source}`, source)

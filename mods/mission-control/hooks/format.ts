@@ -5,7 +5,17 @@ export type Tone = 'normal' | 'dim' | 'run' | 'ok' | 'warn' | 'bad' | 'info'
 
 export type Seg = { text: string; tone: Tone; isBold?: boolean; isInverse?: boolean }
 
-export const seg = (text: string, tone: Tone = 'normal', isBold = false): Seg => (isBold ? { text, tone, isBold } : { text, tone })
+// Control characters, and the marks that turn a row's direction: a file's words
+// could use them to steer the terminal or to show other than what they say.
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
+
+export const hasControl = (text: string) => text.search(CONTROL) >= 0
+
+export const seg = (raw: string, tone: Tone = 'normal', isBold = false): Seg => {
+  const text = raw.replace(CONTROL, '')
+
+  return isBold ? { text, tone, isBold } : { text, tone }
+}
 
 const isWide = (code: number) =>
   (code >= 0x1100 && code <= 0x115f) ||
@@ -33,7 +43,7 @@ export const width = (text: string) => {
 }
 
 // One row of plain text: composed accents, no line breaks or control characters.
-export const flat = (text: string) => text.normalize('NFC').replace(/[\s\u0000-\u001f\u007f]+/g, ' ').trim()
+export const flat = (text: string) => text.normalize('NFC').replace(/[\s\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]+/g, ' ').trim()
 
 export const clip = (text: string, columns: number) => {
   if (columns <= 0) return ''

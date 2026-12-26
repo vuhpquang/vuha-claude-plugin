@@ -1,7 +1,7 @@
 // Reads a project's backlog: the task files of Backlog.md (backlog/tasks/*.md),
 // else a checklist in one BACKLOG.md or TODO.md. Nothing here writes.
 import type { Backlog, Task } from '../types'
-import { clip, flat } from './format'
+import { clip, flat, hasControl } from './format'
 
 export const EMPTY_BACKLOG: Backlog = { source: '', statuses: [], tasks: [], total: 0 }
 
@@ -10,6 +10,8 @@ export const DEFAULT_STATUSES = ['To Do', 'In Progress', 'Done']
 export const CHECKLISTS = ['BACKLOG.md', 'backlog.md', 'TODO.md']
 
 export const MAX_TASKS = 300
+
+const PRIORITY = ['high', 'medium', 'low']
 
 const unquote = (value: string) => {
   const text = value.trim()
@@ -53,12 +55,30 @@ const checks = (text: string) =>
     return match?.[2] === undefined ? [] : [{ text: clip(flat(match[2].replace(/^#\d+\s+/, '')), 300), isDone: match[1] !== ' ' }]
   })
 
-// The words under one `## heading`, without the tool's own comment marks.
-const part = (body: string, heading: RegExp) => {
-  const found = body.replace(/<!--[\s\S]*?-->/g, '').split(/^##\s+/m).find(one => heading.test(one))
+const MAX_BODY = 64 * 1024
 
-  return found === undefined ? '' : found.slice(found.indexOf('\n') + 1).trim()
+// Without the tool's own comment marks; one left open runs to the end.
+const withoutComments = (text: string) => {
+  let out = ''
+  let at = 0
+  for (;;) {
+    const open = text.indexOf('<!--', at)
+    if (open < 0) return out + text.slice(at)
+    out += text.slice(at, open)
+    const close = text.indexOf('-->', open + 4)
+    if (close < 0) return out
+    at = close + 3
+  }
 }
+
+// The words under one `## heading`.
+const part = (parts: readonly string[], heading: RegExp) => {
+  const found = parts.find(one => heading.test(one))
+
+  return found === undefined || !found.includes('\n') ? '' : found.slice(found.indexOf('\n') + 1).trim()
+}
+
+const ID = /^[A-Za-z][\w-]*-\d+(?:\.\d+)*$/
 
 export const parseTask = (path: string, text: string): Task | null => {
   const match = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n([\s\S]*))?$/.exec(text)
@@ -66,44 +86,56 @@ export const parseTask = (path: string, text: string): Task | null => {
   const keys = parseYaml(match[1])
   const id = word(keys.get('id'))
   const title = flat(word(keys.get('title')))
-  if (id === '' || title === '') return null
-  const body = match[2] ?? ''
+  if (id.length > 40 || !ID.test(id) || title === '' || hasControl(path)) return null
+  const parts = withoutComments((match[2] ?? '').slice(0, MAX_BODY)).split(/^##\s+/m)
   const ordinal = Number(word(keys.get('ordinal')) || NaN)
 
   return {
     id: id.toUpperCase(),
     title: clip(title, 200),
-    status: word(keys.get('status')) || (DEFAULT_STATUSES[0] ?? ''),
-    priority: word(keys.get('priority')).toLowerCase(),
+    status: clip(flat(word(keys.get('status'))), 40) || (DEFAULT_STATUSES[0] ?? ''),
+    priority: PRIORITY.find(one => one === word(keys.get('priority')).toLowerCase()) ?? '',
     ordinal: Number.isFinite(ordinal) ? ordinal : null,
-    description: part(body, /^description/i).slice(0, 1500),
-    checks: checks(part(body, /^acceptance criteria/i)).slice(0, 30),
+    description: part(parts, /^description/i).slice(0, 1500),
+    checks: checks(part(parts, /^acceptance criteria/i)).slice(0, 30),
     path,
   }
 }
 
-// `- [ ] item` lines of one file: a box is done or not, the open ones in file order.
-export const parseChecklist = (path: string, text: string): Task[] =>
-  checks(text.replace(/^(```|~~~)[\s\S]*?^\1/gm, '')).map((one, index) => ({
-    id: `#${index + 1}`,
-    title: clip(one.text, 200),
-    status: one.isDone ? 'Done' : 'To Do',
-    priority: '',
-    ordinal: index,
-    description: '',
-    checks: [],
-    path,
-  }))
+// `- [ ] item` lines of one file, outside code blocks; the path names the line.
+export const parseChecklist = (path: string, text: string): Task[] => {
+  const out: Task[] = []
+  let fence = ''
+  for (const [index, raw] of text.split(/\r?\n/).entries()) {
+    const mark = /^(```|~~~)/.exec(raw)?.[1] ?? ''
+    if (mark !== '' && (fence === '' || fence === mark)) fence = fence === '' ? mark : ''
+    const one = fence === '' ? checks(raw)[0] : undefined
+    if (one === undefined) continue
+    out.push({
+      id: `#${out.length + 1}`,
+      title: clip(one.text, 200),
+      status: one.isDone ? 'Done' : 'To Do',
+      priority: '',
+      ordinal: out.length,
+      description: '',
+      checks: [],
+      path: `${path}:${index + 1}`,
+    })
+  }
+
+  return out
+}
 
 export const parseConfig = (text: string) => {
   const keys = parseYaml(text)
-  const statuses = keys.get('statuses')
+  const listed = keys.get('statuses')
+  const statuses = Array.isArray(listed) ? listed.slice(0, 20).map(one => clip(flat(one), 40)).filter(one => one !== '') : []
   const folder = word(keys.get('backlog_directory')).replace(/^\.\//, '').replace(/\/+$/, '')
 
   return {
-    statuses: Array.isArray(statuses) && statuses.length > 0 ? statuses : DEFAULT_STATUSES,
-    // A folder outside the project is not this project's backlog.
-    folder: folder.startsWith('/') || folder.split('/').includes('..') ? '' : folder,
+    statuses: statuses.length > 0 ? statuses : DEFAULT_STATUSES,
+    // A plain path inside the project; its name goes into a prompt.
+    folder: folder.length <= 100 && /^[\w.-]+(?:\/[\w.-]+)*$/.test(folder) && !folder.split('/').includes('..') ? folder : '',
   }
 }
 
@@ -119,7 +151,6 @@ export const compareIds = (a: string, b: string) => {
   return 0
 }
 
-const PRIORITY = ['high', 'medium', 'low']
 const rank = (task: Task) => (PRIORITY.includes(task.priority) ? PRIORITY.indexOf(task.priority) : 1.5)
 
 export type Column = { status: string; kind: 'open' | 'active' | 'done'; tasks: Task[] }
@@ -145,8 +176,9 @@ export const columnsOf = ({ statuses, tasks }: Backlog): Column[] => {
   return all.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind))
 }
 
+// Names the task by its place alone: its title is the file's words, not the person's.
 export const startPrompt = (task: Task) =>
-  `Làm task ${task.id} "${task.title}" trong ${task.path}. Đọc file đó trước, chuyển trạng thái sang đang làm, xong thì đánh dấu hoàn thành.`
+  `Làm task ${task.id} trong file "${task.path}". Đọc file đó trước, chuyển trạng thái sang đang làm, xong thì đánh dấu hoàn thành.`
 
 export const addPrompt = ({ source }: Backlog) =>
   source === ''
