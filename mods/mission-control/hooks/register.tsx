@@ -3,6 +3,8 @@ import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 
 import type { Message, OtherSession, Repo, Rule, Run, RunKind, Task } from '../types'
 import { addAgent, callEnded, callStarted, callText, endAgent, errorKeyOf, MAIN, newAgent, openCalls, patchAgent } from './agents'
+import { changedPaths, lightsOf, parseTree, plotsOf, TREE } from './atlas'
+import type { AtlasFile, Plot } from './atlas'
 import { CHECKLISTS, compareIds, DEFAULT_STATUSES, EMPTY_BACKLOG, MAX_TASKS, parseChecklist, parseConfig, parseTask } from './backlog'
 import { clip, flat, segsWidth } from './format'
 import type { Seg, Tone } from './format'
@@ -32,6 +34,7 @@ const files = atom({ plugin: 'mission-control', key: 'files' } as const, [])
 const chat = atom({ plugin: 'mission-control', key: 'chat' } as const, [])
 const plan = atom({ plugin: 'mission-control', key: 'plan' } as const, { goal: null, steps: [] })
 const backlog = atom({ plugin: 'mission-control', key: 'backlog' } as const, EMPTY_BACKLOG)
+const atlas = atom({ plugin: 'mission-control', key: 'atlas' } as const, { root: '', at: 0 })
 const runs = atom({ plugin: 'mission-control', key: 'runs' } as const, [])
 const others = atom({ plugin: 'mission-control', key: 'others' } as const, [])
 const view = atom({ plugin: 'mission-control', key: 'view' } as const, EMPTY_VIEW)
@@ -92,6 +95,9 @@ const calls = new Map<string, { agentId: string; tool: string }>()
 const asks = new Map<string, string>()
 const folders = new Map<string, string>()
 const stale = new Set<string>()
+const trees = new Map<string, { head: string; files: AtlasFile[] }>()
+const measuredAt = new Map<string, number>()
+let drawn: { key: string; plots: Plot[] } = { key: '', plots: [] }
 const offsets = new Map<string, number>()
 const noted = new Set<string>()
 const outputAt = new Map<string, number>()
@@ -100,6 +106,12 @@ let isBacklogStale = false
 let isTicking = false
 let beatAt = 0
 let gitAt = 0
+
+const mapped = async ($: EngineInterface) => {
+  const { root } = await read($, atlas)
+
+  return { root, files: trees.get(root)?.files.length ?? 0 }
+}
 
 const model = async ($: EngineInterface): Promise<Model> => ({
   session: await read($, session),
@@ -113,6 +125,7 @@ const model = async ($: EngineInterface): Promise<Model> => ({
   chat: await read($, chat),
   plan: await read($, plan),
   backlog: await read($, backlog),
+  atlas: await mapped($),
   runs: await read($, runs),
   others: await read($, others),
   // A session begun under an older version stored fewer fields.
@@ -169,6 +182,47 @@ const addRepo = async ($: EngineInterface, folder: string, patch: (repo: Repo) =
   return root
 }
 
+// The map follows the work: the repository edited last, else read last, else home.
+const chart = async ($: EngineInterface) => {
+  const list = await read($, repos)
+  const last = (await read($, files)).find(one => one.isEdit) ?? (await read($, files))[0]
+  const root = list.find(one => one.root === last?.root)?.root ?? list.find(one => one.isHome)?.root
+  if (root === undefined) return
+  const head = await $.process.run([...gitIn(root), 'rev-parse', '--verify', '-q', 'HEAD'], { timeoutMs: 5000, env: GIT_ENV }).catch(() => null)
+  const id = head?.exitCode === 0 ? head.stdout.trim() : ''
+  if (id !== '' && trees.get(root)?.head !== id) {
+    const tree = await $.process.run([...gitIn(root), ...TREE], { timeoutMs: 10000, env: GIT_ENV }).catch(() => null)
+    trees.set(root, { head: id, files: tree?.exitCode === 0 ? parseTree(tree.stdout) : [] })
+  }
+  const at = await $.clock.now()
+  await update($, atlas, () => ({ root, at }))
+}
+
+// What a shell command changed names no file: the clock on the changed ones tells.
+const findEdits = async ($: EngineInterface, root: string, stdout: string) => {
+  const since = measuredAt.get(root)
+  measuredAt.set(root, await $.clock.now())
+  if (since === undefined) return
+  for (const path of changedPaths(stdout).slice(0, 60)) {
+    const full = `${root}/${path}`
+    const stat = await $.fs.stat(full).catch(() => null)
+    if (stat === null || stat.kind !== 'file' || stat.mtimeMs <= since) continue
+    if ((await read($, files)).some(one => one.path === full && one.isEdit && one.at >= stat.mtimeMs - 1000)) continue
+    await update($, files, list => addFile(list, { path: full, root, isEdit: true, at: Math.round(stat.mtimeMs) }))
+  }
+}
+
+// The plots of the repository on the map, with files the last commit lacks.
+const plotsFor = (root: string, touched: readonly string[], columns: number, rows: number) => {
+  const known = trees.get(root)?.files ?? []
+  const names = new Set(known.map(one => one.path))
+  const fresh = touched.filter(one => !names.has(one)).sort()
+  const key = [root, trees.get(root)?.head, columns, rows, ...fresh].join('\n')
+  if (drawn.key !== key) drawn = { key, plots: plotsOf([...known, ...fresh.map(path => ({ path, size: 2000 }))], columns, rows) }
+
+  return drawn.plots
+}
+
 const measure = async ($: EngineInterface) => {
   for (const root of [...stale]) {
     stale.delete(root)
@@ -188,6 +242,7 @@ const measure = async ($: EngineInterface) => {
       .run([...git, 'status', '--porcelain=v2', '--branch', '--ignore-submodules=all'], { timeoutMs: 10000, env: GIT_ENV })
       .catch(() => null)
     if (status?.exitCode !== 0) continue
+    await quietly(() => findEdits($, root, status.stdout))
     const diff = await $.process.run([...git, 'diff', 'HEAD', '--shortstat', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all'], { timeoutMs: 10000, env: GIT_ENV }).catch(() => null)
     const found = { ...parseStatus(status.stdout), ...parseShortstat(diff?.exitCode === 0 ? diff.stdout : '') }
     await update($, repos, list => list.map(one => (one.root === root ? { ...one, ...found } : one)))
@@ -294,6 +349,7 @@ const tick = async ($: EngineInterface) => {
     if (stale.size > 0 && at - gitAt >= 3000) {
       gitAt = at
       await quietly(() => measure($))
+      await quietly(() => chart($))
     }
     if (isBacklogStale) {
       isBacklogStale = false
@@ -809,10 +865,18 @@ export const register: Register = (on, options) => {
         ),
       )
     }
+    const drawMap = ({ root, rows }: { root: string; rows: number }) => {
+      if (Client === null) return <Text dimColor>Bản đồ chỉ vẽ được trong terminal và app desktop.</Text>
+      const touched = state.files.filter(one => one.root === root && one.path.startsWith(`${root}/`))
+      const plots = plotsFor(root, touched.map(one => one.path.slice(root.length + 1)), columns, rows)
+
+      return <Client key="map" module="./map.tsx" width={columns} height={rows + 1} props={{ plots, lights: lightsOf(plots, touched, root), columns, rows, isLive: canMove }} />
+    }
     const draw = (part: string) => (row: Row, y: number) => (
-      <Box flexDirection="row" height={1} flexShrink={0}>
+      <Box flexDirection="row" height={row[0]?.map === undefined ? 1 : row[0].map.rows + 1} flexShrink={0}>
         {row.map((item, x) => {
           const { action } = item
+          if (item.map !== undefined) return drawMap(item.map)
           if (action === undefined) return pieces(item.segs, `${part}-${y}-${x}`)
           const key = item.key ?? ''
           // A button holds no moving part: the mark at its start stands before it.

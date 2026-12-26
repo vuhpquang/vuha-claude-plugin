@@ -41,6 +41,7 @@ export const full = (): Model => {
         id: `TASK-${index}`, title: LONG, status, priority: 'high', ordinal: null, description: `${LONG}\n${LONG}`, checks: [{ text: LONG, isDone: true }], path: `backlog/tasks/${LONG}.md`,
       })),
     },
+    atlas: { root: '/repo/home', files: 40 },
     chat: [{ who: 'You', text: LONG, at: AT }, { who: 'Claude', text: `${LONG}\n\n${LONG}`, at: AT }],
     runs: [1, 2, 3].map(index => ({ kind: 'workflow' as const, name: LONG, ms: index * 60000, at: AT })),
     others: [{ id: 'o', name: LONG, state: 'Waiting: permission', startedAt: AT - 1000, at: AT }],
@@ -71,7 +72,7 @@ test('no row of any tab is wider than the pane, and no row breaks a line', () =>
 
 test('an empty session draws every tab', () => {
   const model = full()
-  const empty: Model = { ...model, session: EMPTY_SESSION, skills: [], workflows: [], agents: [], rules: [], hooks: [], repos: [], files: [], chat: [], plan: { goal: null, steps: [] }, backlog: EMPTY_BACKLOG, runs: [], others: [] }
+  const empty: Model = { ...model, session: EMPTY_SESSION, skills: [], workflows: [], agents: [], rules: [], hooks: [], repos: [], files: [], chat: [], plan: { goal: null, steps: [] }, backlog: EMPTY_BACKLOG, atlas: { root: '', files: 0 }, runs: [], others: [] }
   for (const { id } of TABS) expect(bodyRows({ ...empty, view: { ...EMPTY_VIEW, tab: id } }, 50).length).toBeGreaterThan(1)
   expect(bandLine(empty, 80)).toBe(null)
 })

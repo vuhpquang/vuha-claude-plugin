@@ -97,6 +97,7 @@ export const parseShortstat = (stdout: string) => ({
 })
 
 export const addFile = (files: readonly RecentFile[], file: RecentFile): RecentFile[] =>
-  [file, ...files.filter(one => one.path !== file.path)].slice(0, 20)
+  // A file edited stays edited when it is read again.
+  [{ ...file, isEdit: file.isEdit || files.some(one => one.path === file.path && one.isEdit) }, ...files.filter(one => one.path !== file.path)].slice(0, 80)
 
 export const changedLines = (repos: readonly Repo[]) => repos.reduce((most, one) => Math.max(most, one.added + one.removed), 0)

@@ -3,6 +3,7 @@ import type {
 } from '../types'
 import { alertsOf } from './agents'
 import type { Alert, Limits } from './agents'
+import { heightOf } from './atlas'
 import { addPrompt, columnsOf, startPrompt } from './backlog'
 import { elapsed, flow, flowList, ICON, sequence, sequenceList, timeline, TONE } from './diagrams'
 import { bar, clip, clipSegs, day, duration, flat, hour, line, moving, pad, seg, segsWidth, tokens, width, wrap } from './format'
@@ -25,6 +26,8 @@ export type Model = {
   chat: readonly Message[]
   plan: Plan
   backlog: Backlog
+  /** The repository on the map and how many files it has; none until listed. */
+  atlas: { root: string; files: number }
   runs: readonly Run[]
   others: readonly OtherSession[]
   view: View
@@ -39,7 +42,8 @@ export type Action =
   | { kind: 'fill'; text: string }
 
 // One piece of a row; with an action it is a button.
-export type Item = { segs: Seg[]; action?: Action; key?: string }
+// `map` stands for the map of the repository, that many rows tall.
+export type Item = { segs: Seg[]; action?: Action; key?: string; map?: { root: string; rows: number } }
 export type Row = Item[]
 
 export const WIDE = 72
@@ -444,7 +448,14 @@ const workspace = (model: Model, columns: number): Row[] => {
     ...model.others,
   ]
 
+  const mapped = model.repos.find(one => one.root === model.atlas.root)
+  const map: Row[] =
+    mapped === undefined || model.atlas.files === 0
+      ? []
+      : section(`Code map: ${mapped.name}`, `${model.atlas.files} file`, columns, [[{ segs: [], map: { root: mapped.root, rows: heightOf(model.atlas.files, columns) } }]], 'dim', isLive(model))
+
   return [
+    ...map,
     ...section('Workspace', `${all.length - trees} repo · ${trees} worktree`, columns, [
       ...(rows.length > 0 ? rows : note('Chưa đụng tới repo nào.', columns)),
       ...(all.some(one => one.repo.files < 0) ? note('Diff chỉ đo ở repo của session và repo ghim bằng /mc add. Repo tự khai báo filter thì không đo.', columns) : []),

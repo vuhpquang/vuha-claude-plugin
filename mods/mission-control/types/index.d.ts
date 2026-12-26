@@ -176,6 +176,8 @@ declare module 'claude-code' {
       chat: Message[]
       plan: Plan
       backlog: Backlog
+      /** The repository the map shows, and when its files were last listed. */
+      atlas: { root: string; at: number }
       runs: Run[]
       others: OtherSession[]
       view: View

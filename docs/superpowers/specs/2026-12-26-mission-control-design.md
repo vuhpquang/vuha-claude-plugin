@@ -100,3 +100,12 @@ Tab **Plan** có hai phần:
 - **Backlog:** đọc từ repo của session, theo thứ tự: thư mục trong `backlog.config.yml`, `backlog/tasks`, `.backlog/tasks` (định dạng [Backlog.md](https://github.com/MrLesk/Backlog.md), không cần cài CLI), rồi checklist `- [ ]` trong `BACKLOG.md` hoặc `TODO.md`.
 
 Mod chỉ đọc backlog. **▶ Start** và **+ Add task** điền sẵn prompt vào ô nhập, người dùng tự gửi. Symlink và thư mục nằm ngoài project bị bỏ qua; đọc tối đa 300 task mới nhất. Backlog được đọc lại khi mở tab và sau khi Claude sửa file hoặc chạy lệnh shell.
+
+## Code map
+
+Đầu tab **Workspace** là bản đồ của repo vừa được sửa (chưa sửa gì thì repo của session):
+
+- Mỗi khối là một thư mục, mỗi vệt ô là một file, dài theo kích thước. Danh sách lấy từ `git ls-tree HEAD`, tối đa 4000 file; vị trí chỉ đổi khi có commit hoặc file mới.
+- Đọc file thì sáng xanh, sửa thì sáng hồng, có vòng lan ra rồi nguội dần trong 45 giây và giữ lại màu nhạt.
+- File bị lệnh shell sửa được nhận ra bằng thời gian sửa của các file `git status` liệt kê, nên sửa đổi từ editor cũng hiện. Chỉ có ở repo được đo diff.
+- Xem ý tưởng từ live view của Claude Security, không dùng lại code của plugin đó (giấy phép không cho phân phối lại).
