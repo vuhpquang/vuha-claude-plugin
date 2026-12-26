@@ -25,7 +25,8 @@ test('the tool stores the plan, answers briefly, and the pane and band draw it',
     return <Box key="below" />
   })
 
-  const answer = await $.tool.call({ tool: 'mcp__steps-panel__plan', input: PLAN })
+  // A session hands an MCP tool's arguments beside the call's own keys, not under `input`.
+  const answer = await $.tool.call({ tool: 'mcp__steps-panel__plan', ...PLAN })
   expect(answer.text).toBe('Plan updated: 1/3 done, now: Draw the pane.')
 
   for (const surface of ['terminal', 'desktop'] as const) {
@@ -41,6 +42,6 @@ test('the tool stores the plan, answers briefly, and the pane and band draw it',
 })
 
 test('a malformed plan is refused with the reason', async $ => {
-  const answer = await $.tool.call({ tool: 'mcp__steps-panel__plan', input: { steps: [{ title: 'x', status: 'later' }] } })
+  const answer = await $.tool.call({ tool: 'mcp__steps-panel__plan', steps: [{ title: 'x', status: 'later' }] })
   expect(answer.deny).toContain('use pending, in_progress or done')
 })

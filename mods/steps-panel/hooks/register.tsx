@@ -28,7 +28,7 @@ export const register: Register = (on, options) => {
     const started = await next(e)
     await $.command.register({ name: 'steps', description: "Show or hide the pane with Claude's plan and its steps" })
     await $.command.register({ name: 'steps-panel', description: 'Show or hide the steps pane (same as /steps)' })
-    await $.tool.register({ name: TOOL_NAME, description: TOOL_DESCRIPTION, inputSchema: INPUT_SCHEMA })
+    await $.tool.register({ name: TOOL_NAME, description: TOOL_DESCRIPTION, inputSchema: INPUT_SCHEMA, isDeferred: false })
 
     return started
   })
@@ -47,7 +47,8 @@ export const register: Register = (on, options) => {
   }).catch(($, e, next) => next(e))
 
   on('tool.call', { tool: TOOL }, async ($, e) => {
-    const plan = parsePlan(e.input)
+    // The arguments sit beside the call's own keys.
+    const plan = parsePlan(e)
     if ('error' in plan) {
       return { deny: `Plan not shown: ${plan.error}.` }
     }

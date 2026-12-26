@@ -1,6 +1,6 @@
 {
   "name": "steps-panel",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Claude keeps its plan as steps (pending, in progress, done); a row above the prompt shows progress and a pane lists every step",
   "author": {
     "name": "vu.ha"
