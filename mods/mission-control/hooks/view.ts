@@ -63,7 +63,7 @@ const press = (segs: Seg[], columns: number, action: Action, key: string): Row =
   { segs: [...segs, seg(' '.repeat(Math.max(0, columns - segsWidth(segs))))], action, key },
 ]
 
-const button = (label: string, action: Action, key: string): Item => ({ segs: [{ text: ` ${label} `, tone: 'normal', isInverse: true }], action, key })
+const button = (label: string, action: Action, key: string): Item => ({ segs: [{ text: ` ${label} `, tone: 'normal', isChip: true }], action, key })
 
 const withButton = (left: Seg[], one: Item, columns: number): Row => {
   const room = columns - segsWidth(one.segs) - 1
@@ -89,7 +89,7 @@ const switcher = <T extends string>(options: readonly (readonly [T, string])[], 
     ...(index === 0 ? [] : [{ segs: [seg(' ')] }]),
     id === current
       ? { segs: [{ text: ` ${label} `, tone: 'run', isInverse: true }], action: { kind: 'view', patch: patch(id) }, key: `switch-${id}` }
-      : { segs: [seg(` ${label} `, 'dim')], action: { kind: 'view', patch: patch(id) }, key: `switch-${id}` },
+      : { segs: [{ text: ` ${label} `, tone: 'normal', isChip: true }], action: { kind: 'view', patch: patch(id) }, key: `switch-${id}` },
   ])
 
 export const runningAgents = (model: Model) => model.agents.filter(one => one.status === 'running' && one.id !== 'main')
@@ -146,14 +146,15 @@ const header = (model: Model, columns: number): Row[] => {
 
 const tabs = (model: Model, columns: number): Row => {
   const hasAlert = alerts(model).length > 0
+  // Every label keeps a cell of air on both sides; the digits go first when room is short.
   const named = TABS.reduce((sum, one) => sum + width(one.label) + 2, 0) + TABS.length - 1
   const isWide = columns >= named
-  const edge = columns >= named + 2 * TABS.length ? ' ' : ''
+  const isNumbered = columns >= named + 2 * TABS.length
 
   return TABS.flatMap(({ id, label }, index): Item[] => {
     const isCurrent = model.view.tab === id
     const isAlert = id === 'agents' && hasAlert && !isCurrent
-    const words = isWide ? `${edge}${index + 1} ${label}${edge}` : isCurrent ? ` ${index + 1} ${label} ` : `${index + 1}${isAlert ? '!' : ''}`
+    const words = isWide ? ` ${isNumbered ? `${index + 1} ` : ''}${label} ` : isCurrent ? ` ${index + 1} ${label} ` : `${index + 1}${isAlert ? '!' : ''}`
 
     return [
       ...(index === 0 ? [] : [{ segs: [seg(' ')] }]),
@@ -734,7 +735,7 @@ export const headRows = (model: Model, columns: number): Row[] => {
 export const bodyRows = (model: Model, columns: number): Row[] => {
   const size = Math.max(28, columns)
 
-  return [...DRAW[model.view.tab](model, size), text(line([seg('1-8 tab · Enter mở · /mc ẩn', 'dim')], size))]
+  return DRAW[model.view.tab](model, size)
 }
 
 export const rowWidth = (row: Row) => row.reduce((sum, one) => sum + segsWidth(one.segs), 0)
