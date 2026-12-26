@@ -41,3 +41,11 @@ test('an edited file lights its own cells, cools down, and the map comes to rest
   expect(color(160000)).toBe(color(900000))
   expect([isResting(lights, false, 110000), isResting(lights, false, 160000), isResting(lights, true, 160000)]).toEqual([false, true, false])
 })
+
+test('a name with control or bidi characters never reaches the map, nor lights it', () => {
+  const bad = ['src/a\u001b[2J.ts', 'src/b\u202egnp.ts', 'x\u0007/c.ts']
+  const plots = plotsOf([...some(10), ...bad.map(path => ({ path, size: 2000 }))], 60, 10)
+  expect(plots.flatMap(one => one.names).length).toBe(10)
+  expect(lightsOf(plots, bad.map(path => ({ path: `/r/${path}`, root: '/r', isEdit: true, at: 1 })), '/r')).toEqual([])
+  expect(plotsOf([{ path: bad[0] ?? '', size: 1 }], 60, 10)).toEqual([])
+})

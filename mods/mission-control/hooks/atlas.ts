@@ -139,7 +139,10 @@ export const runsOf = (files: readonly AtlasFile[], cells: number): number[] => 
 
 export const heightOf = (files: number, columns: number) => Math.max(7, Math.min(16, Math.round(columns / 6), 5 + Math.ceil(Math.sqrt(files))))
 
-export const plotsOf = (files: readonly AtlasFile[], columns: number, rows: number): Plot[] => {
+// Every name on the map passes here, wherever it came from: one that could
+// steer the terminal is left out.
+export const plotsOf = (all: readonly AtlasFile[], columns: number, rows: number): Plot[] => {
+  const files = all.filter(one => !hasControl(one.path))
   if (files.length === 0) return []
   const out: { group: Group; rect: Rect }[] = []
   place(groupsOf(files, Math.max(3, Math.floor((columns * rows) / 90))), { x: 0, y: 0, columns, rows }, out)
