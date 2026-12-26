@@ -3,7 +3,11 @@
 
 export type Tone = 'normal' | 'dim' | 'run' | 'ok' | 'warn' | 'bad' | 'info'
 
-export type Seg = { text: string; tone: Tone; isBold?: boolean; isInverse?: boolean; isChip?: boolean }
+// Part of a button: its words on the button's colour, or its edge, a block
+// character drawn in that colour.
+export type Chip = { isOn: boolean; isEdge: boolean }
+
+export type Seg = { text: string; tone: Tone; isBold?: boolean; chip?: Chip }
 
 // Control characters, and the marks that turn a row's direction: a file's words
 // could use them to steer the terminal or to show other than what they say.

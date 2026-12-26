@@ -39,11 +39,21 @@ const now = atom({ plugin: 'mission-control', key: 'now' } as const, 0)
 const COLOR: Record<Tone, string | undefined> = {
   normal: undefined,
   dim: undefined,
-  run: 'claude',
+  run: 'merged',
   ok: 'success',
   warn: 'warning',
   bad: 'error',
   info: 'suggestion',
+}
+
+// The buttons' own colours, words and all, so they read the same on any theme.
+const CHIP = { on: { fill: '#ae87f1', ink: '#24252f' }, off: { fill: '#3c3e4f', ink: '#f7f7f1' } } as const
+
+const paintOf = ({ tone, chip }: Seg) => {
+  if (chip === undefined) return { color: COLOR[tone] }
+  const { fill, ink } = chip.isOn ? CHIP.on : CHIP.off
+
+  return chip.isEdge ? { color: fill } : { color: tone === 'normal' ? ink : COLOR[tone], backgroundColor: fill }
 }
 
 const numberOr = (value: unknown, fallback: number) => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : fallback)
@@ -759,7 +769,7 @@ export const register: Register = (on, options) => {
 
     const paint = (segs: readonly Seg[]): RenderChildren =>
       segs.map(one => (
-        <Text color={COLOR[one.tone]} dimColor={one.tone === 'dim'} bold={one.isBold ?? false} inverse={one.isInverse ?? false} {...(one.isChip === true ? { backgroundColor: 'subtle' as const } : {})}>{one.text}</Text>
+        <Text {...paintOf(one)} dimColor={one.tone === 'dim'} bold={one.isBold ?? false}>{one.text}</Text>
       ))
     const draw = (row: Row) => (
       <Box flexDirection="row" height={1} flexShrink={0}>

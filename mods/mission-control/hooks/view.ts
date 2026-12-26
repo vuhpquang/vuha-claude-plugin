@@ -63,7 +63,14 @@ const press = (segs: Seg[], columns: number, action: Action, key: string): Row =
   { segs: [...segs, seg(' '.repeat(Math.max(0, columns - segsWidth(segs))))], action, key },
 ]
 
-const button = (label: string, action: Action, key: string): Item => ({ segs: [{ text: ` ${label} `, tone: 'normal', isChip: true }], action, key })
+// Half a cell of the button's colour on each side, so neighbours stand one cell apart.
+const chip = (label: string, isOn = false, tone: Tone = 'normal'): Seg[] => [
+  { text: '▐', tone, chip: { isOn, isEdge: true } },
+  { text: label, tone, isBold: isOn, chip: { isOn, isEdge: false } },
+  { text: '▌', tone, chip: { isOn, isEdge: true } },
+]
+
+const button = (label: string, action: Action, key: string): Item => ({ segs: chip(label), action, key })
 
 const withButton = (left: Seg[], one: Item, columns: number): Row => {
   const room = columns - segsWidth(one.segs) - 1
@@ -85,12 +92,7 @@ const section = (title: string, right: string, columns: number, rows: Row[], ton
 }
 
 const switcher = <T extends string>(options: readonly (readonly [T, string])[], current: T, patch: (id: T) => Partial<View>): Row =>
-  options.flatMap(([id, label], index): Item[] => [
-    ...(index === 0 ? [] : [{ segs: [seg(' ')] }]),
-    id === current
-      ? { segs: [{ text: ` ${label} `, tone: 'run', isInverse: true }], action: { kind: 'view', patch: patch(id) }, key: `switch-${id}` }
-      : { segs: [{ text: ` ${label} `, tone: 'normal', isChip: true }], action: { kind: 'view', patch: patch(id) }, key: `switch-${id}` },
-  ])
+  options.map(([id, label]): Item => ({ segs: chip(label, id === current), action: { kind: 'view', patch: patch(id) }, key: `switch-${id}` }))
 
 export const runningAgents = (model: Model) => model.agents.filter(one => one.status === 'running' && one.id !== 'main')
 
@@ -144,27 +146,33 @@ const header = (model: Model, columns: number): Row[] => {
   ]
 }
 
-const tabs = (model: Model, columns: number): Row => {
+// Buttons two rows tall: half a row of their colour above the words and below.
+// Room running short takes the digits first, then the names of the closed tabs.
+const tabs = (model: Model, columns: number): Row[] => {
   const hasAlert = alerts(model).length > 0
-  // Every label keeps a cell of air on both sides; the digits go first when room is short.
-  const named = TABS.reduce((sum, one) => sum + width(one.label) + 2, 0) + TABS.length - 1
-  const isWide = columns >= named
-  const isNumbered = columns >= named + 2 * TABS.length
+  const { tab } = model.view
+  const mark = (id: Tab) => (id === 'agents' && hasAlert && id !== tab ? '!' : '')
+  const forms = [
+    TABS.map(({ id, label }, index) => `${index + 1} ${label}${mark(id)}`),
+    TABS.map(({ id, label }) => `${label}${mark(id)}`),
+    TABS.map(({ id, label }, index) => (id === tab ? label : `${index + 1}${mark(id)}`)),
+  ]
+  const words = forms.find(all => all.reduce((sum, one) => sum + width(one) + 2, 0) <= columns)
+  if (words === undefined) {
+    return [TABS.flatMap(({ id }, index): Item[] => [
+      { segs: [seg(`${index + 1}${mark(id)}`, id === tab ? 'run' : mark(id) === '' ? 'dim' : 'warn', id === tab)], action: { kind: 'view', patch: { tab: id } }, key: `tab-${id}` },
+      { segs: [seg(' ')] },
+    ])]
+  }
+  const edge = (left: string, middle: string, right: string): Row => [
+    { segs: TABS.map(({ id }, index): Seg => ({ text: `${left}${middle.repeat(width(words[index] ?? ''))}${right}`, tone: 'normal', chip: { isOn: id === tab, isEdge: true } })) },
+  ]
 
-  return TABS.flatMap(({ id, label }, index): Item[] => {
-    const isCurrent = model.view.tab === id
-    const isAlert = id === 'agents' && hasAlert && !isCurrent
-    const words = isWide ? ` ${isNumbered ? `${index + 1} ` : ''}${label} ` : isCurrent ? ` ${index + 1} ${label} ` : `${index + 1}${isAlert ? '!' : ''}`
-
-    return [
-      ...(index === 0 ? [] : [{ segs: [seg(' ')] }]),
-      {
-        segs: [isCurrent ? { text: words, tone: 'run', isInverse: true, isBold: true } : { text: words, tone: isAlert ? 'warn' : 'normal', isChip: isWide }],
-        action: { kind: 'view', patch: { tab: id } },
-        key: `tab-${id}`,
-      },
-    ]
-  })
+  return [
+    edge('▗', '▄', '▖'),
+    TABS.map(({ id }, index): Item => ({ segs: chip(words[index] ?? '', id === tab, mark(id) === '' ? 'normal' : 'warn'), action: { kind: 'view', patch: { tab: id } }, key: `tab-${id}` })),
+    edge('▝', '▀', '▘'),
+  ]
 }
 
 const alertRows = (model: Model, columns: number): Row[] =>
@@ -729,7 +737,7 @@ const DRAW: Record<Tab, (model: Model, columns: number) => Row[]> = {
 export const headRows = (model: Model, columns: number): Row[] => {
   const size = Math.max(28, columns)
 
-  return [...header(model, size), blank, tabs(model, size), blank]
+  return [...header(model, size), ...tabs(model, size), blank]
 }
 
 export const bodyRows = (model: Model, columns: number): Row[] => {
