@@ -53,3 +53,24 @@ test('a broken state store does not break a call', async ($, on) => {
   expect(await $.turn.start({ text: 'x', turnId: 't1' })).toEqual({ turnId: 't1' })
   expect((await $.tool.call({ tool: 'Bash', command: 'ls' })).result).toEqual({ stdout: 'kept' })
 })
+
+test('the pane opens once as a session starts, and not again on a reload', async ($, on) => {
+  let opened = 0
+  mock.store(on)
+  mock.clock(on)
+  mock.env(on, { HOME: '/u' })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.id', () => ({ value: 's1' }))
+  on('session.cwd', () => ({ value: '/w' }))
+  on('command.register', () => ({ value: { command: 'mc' } }))
+  on('tool.register', () => ({ value: { tool: 'mcp__mission-control__step' } }))
+  on('ui.open', () => {
+    opened += 1
+
+    return { value: { isPlaced: true as const } }
+  })
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  expect(opened).toBe(1)
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  expect(opened).toBe(1)
+})

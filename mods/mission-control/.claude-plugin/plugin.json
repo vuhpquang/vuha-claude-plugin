@@ -1,12 +1,18 @@
 {
   "name": "mission-control",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A pane that shows what the session is doing: skills and their steps, workflow phases, agents, alerts, repos, chat, rules and hooks",
   "author": {
     "name": "vu.ha"
   },
   "types": "./types/index.d.ts",
   "userConfig": {
+    "openOnStart": {
+      "type": "boolean",
+      "title": "Open the pane when a session starts",
+      "description": "Needs a terminal at least 144 columns wide; below that the pane waits until you open it with /mc.",
+      "default": true
+    },
     "showBand": {
       "type": "boolean",
       "title": "Show the summary above the prompt",

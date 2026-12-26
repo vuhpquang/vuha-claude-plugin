@@ -22,6 +22,7 @@ export type ContextSnapshot = {
 
 declare module 'claude-code' {
   interface PluginState {
-    'context-bar': { snapshot: ContextSnapshot | null; isShown: boolean }
+    /** `isShown` is null until the person uses /context-bar: the option decides. */
+    'context-bar': { snapshot: ContextSnapshot | null; isShown: boolean | null }
   }
 }

@@ -355,6 +355,11 @@ export const register: Register = (on, options) => {
     await $.command.register({ name: 'mc', description: 'Mission Control: show or hide the pane, or pin a repo', argumentHint: '[add|remove <path>]' })
     await $.tool.register({ name: TOOL_NAME, description: TOOL_DESCRIPTION, inputSchema: INPUT_SCHEMA, isDeferred: false, isConcurrencySafe: true })
     await quietly(async () => {
+      // A reload runs this again: a pane the person closed stays closed.
+      const isFirst = (await read($, session)).id === ''
+      if (options.openOnStart !== false && isFirst && e.isInteractive) await $.ui.open({ id: PANE, title: 'Mission Control' })
+    })
+    await quietly(async () => {
       const [id, cwd] = [await $.session.id(), await $.session.cwd()]
       await update($, session, one => ({ ...one, id, cwd }))
       await update($, now, () => Date.now())

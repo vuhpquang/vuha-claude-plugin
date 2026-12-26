@@ -6,7 +6,7 @@ import { barCells, formatDuration, formatTokens, levelColor, windowLabel } from 
 
 const TICK_MS = 30 * 1000
 const snapshot = atom({ plugin: 'context-bar', key: 'snapshot' } as const, null)
-const isShown = atom({ plugin: 'context-bar', key: 'isShown' } as const, true)
+const isShown = atom({ plugin: 'context-bar', key: 'isShown' } as const, null)
 
 const refresh = async ($: EngineInterface) => {
   const [usage, cwd] = await Promise.all([$.session.usage({ breakdown: 'summary' }), $.session.cwd()])
@@ -41,6 +41,7 @@ const refresh = async ($: EngineInterface) => {
 
 export const register: Register = (on, options) => {
   const showLegend = options.showLegend !== false
+  const showOnStart = options.showOnStart !== false
 
   on('session.start', async ($, e, next) => {
     await $.command.register({
@@ -55,7 +56,7 @@ export const register: Register = (on, options) => {
   })
 
   on('command.run', { command: 'context-bar' }, async $ => {
-    const shown = await update($, isShown, value => !value)
+    const shown = await update($, isShown, value => !(value ?? showOnStart))
     if (shown) {
       await refresh($)
     }
@@ -81,7 +82,7 @@ export const register: Register = (on, options) => {
     const below = await next(e)
     const data = await read($, snapshot)
 
-    if (e.props.hasSurvey || data === null || !(await read($, isShown))) {
+    if (e.props.hasSurvey || data === null || !((await read($, isShown)) ?? showOnStart)) {
       return below
     }
 
