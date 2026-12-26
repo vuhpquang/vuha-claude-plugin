@@ -152,3 +152,21 @@ export const bar = (done: number, total: number, columns: number) => {
 }
 
 export const moving = (one: Seg, motion: Motion | undefined, row = 0): Seg => (motion === undefined ? one : { ...one, motion, ...(motion === 'down' ? { row } : {}) })
+
+// The engine drops a whole drawing over one hover scope longer than 64
+// characters, and a path or a name in a key easily is.
+export const scopeOf = (key: string) => {
+  if (key.length <= 64) return key
+  let hash = 7
+  for (let at = 0; at < key.length; at += 1) hash = (hash * 31 + key.charCodeAt(at)) >>> 0
+
+  return `${key.slice(0, 12)}-${key.length}-${hash.toString(36)}`
+}
+
+// How many of the parts fit in one drawing, by what each weighs in it.
+export const fitting = (sizes: readonly number[], most: number) => {
+  let sum = 0
+  const at = sizes.findIndex(size => (sum += size) > most)
+
+  return at < 0 ? sizes.length : at
+}

@@ -184,3 +184,12 @@ export const lightsOf = (plots: readonly Plot[], files: readonly RecentFile[], r
     return place === undefined ? [] : [{ ...place, isEdit: one.isEdit, at: one.at }]
   })
 }
+
+// What is sent to the map is held to a size by the engine. Where all the names
+// are too much, only the files touched keep theirs; the rest show their folder.
+export const named = (plots: readonly Plot[], lights: readonly Light[], most = 40000): Plot[] => {
+  if (plots.reduce((sum, plot) => sum + plot.names.reduce((all, one) => all + one.length + 3, 0), 0) <= most) return [...plots]
+  const lit = new Set(lights.map(one => `${one.plot}:${one.tile}`))
+
+  return plots.map((plot, index) => ({ ...plot, names: plot.names.map((name, tile) => (lit.has(`${index}:${tile}`) ? name : '')) }))
+}

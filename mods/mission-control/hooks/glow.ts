@@ -37,7 +37,7 @@ export const dotsOf = (plots: readonly Plot[], columns: number, rows: number): D
 export const fileAt = (dots: readonly Dot[], { plots }: { plots: readonly Plot[] }, x: number, y: number): string | null => {
   const dot = dots.find(one => one.x === Math.floor(x) && Math.floor(one.y / 2) === Math.floor(y))
 
-  return dot === undefined ? null : (plots[dot.plot]?.names[dot.tile] ?? null)
+  return dot === undefined ? null : (plots[dot.plot]?.names[dot.tile] || (plots[dot.plot]?.label ?? null))
 }
 
 // Nothing left to change on the map: no work, and every flare cooled down.

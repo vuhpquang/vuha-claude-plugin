@@ -1,6 +1,6 @@
 {
   "name": "mission-control",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "A pane that shows what the session is doing: plan and backlog, skills and their steps, workflow phases, agents, alerts, repos, chat, rules and hooks",
   "author": {
     "name": "vu.ha"

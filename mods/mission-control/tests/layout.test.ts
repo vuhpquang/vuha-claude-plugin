@@ -1,56 +1,10 @@
 import { expect, test } from 'claude-code/testing'
 
-import { newAgent } from '../hooks/agents'
 import { EMPTY_BACKLOG } from '../hooks/backlog'
 import { EMPTY_SESSION, EMPTY_VIEW } from '../hooks/observe'
-import { startSkill } from '../hooks/skills'
 import { bandLine, bodyRows, expandedRows, headRows, MINI_ROWS, miniRows, rowWidth, TABS } from '../hooks/view'
 import type { Model } from '../hooks/view'
-import { applyJournal, startWorkflow } from '../hooks/workflow'
-import { newRepo } from '../hooks/workspace'
-
-const LONG = 'một cái tên rất dài để thử cắt chữ 日本語 🚀 và còn dài nữa cho chắc ăn vượt quá mọi độ rộng của pane'
-const AT = 1_000_000
-
-export const full = (): Model => {
-  const journal = Array.from({ length: 14 }, (_, index) =>
-    JSON.stringify({ type: 'started', agentId: `w${index}`, label: index === 3 ? LONG : `finder ${index}`, phase: index < 3 ? 'Scan' : 'Verify each finding' }),
-  )
-  const run = applyJournal(
-    startWorkflow('c', LONG, `export const meta = { name: 'review-changes', phases: [{ title: 'Scan' }, { title: 'Verify each finding' }, { title: 'Report' }] }`, AT - 90000),
-    [...journal, ...[0, 1, 2, 4].map(index => JSON.stringify({ type: 'result', agentId: `w${index}` }))].join('\n'),
-    AT - 60000,
-  )
-  const agent = (id: string, patch = {}) => ({ ...newAgent({ id, name: `${id} ${LONG}`, type: 'Explore', origin: 'skill: x', runId: '' }, AT - 200000), lastAt: AT, tokens: 51000, lastTool: LONG, ...patch })
-
-  return {
-    session: { ...EMPTY_SESSION, id: 's', cwd: '/repo/home', goal: LONG, turn: 4, turnStartedAt: AT - 5000, isWorking: true },
-    skills: startSkill(startSkill([], 'kit:first', `1. ${LONG}\n2. Hai`, AT - 9000), 'kit:second', '1. Một\n2. Hai\nkit:third', AT - 5000),
-    workflows: [run],
-    agents: [agent('main', { permission: `Bash ${LONG}` }), agent('a', { lastAt: AT - 200000 }), agent('b', { errorKey: LONG, errorCount: 3 }), agent('c', { status: 'done', endedAt: AT })],
-    rules: [{ path: LONG, kind: 'Project' }],
-    hooks: [{ event: 'PreToolUse', commands: [LONG] }],
-    repos: [{ ...newRepo('/repo/home', '/repo/home/.git', AT), isHome: true, branch: LONG, added: 500, files: 3, edits: 1 }, newRepo(`/repo/${LONG}`, '/repo/home/.git', AT)],
-    files: [{ path: `/repo/home/${LONG}`, root: '/repo/home', isEdit: true, at: AT }],
-    plan: { goal: LONG, steps: [{ title: LONG, status: 'done', note: LONG }, { title: 'Hai', status: 'in_progress' }, ...Array.from({ length: 8 }, (_, index) => ({ title: `Bước ${index} ${LONG}`, status: 'pending' as const }))] },
-    backlog: {
-      source: 'backlog/tasks',
-      statuses: ['To Do', 'In Progress', 'Done'],
-      total: 9,
-      tasks: ['To Do', 'In Progress', 'Done', 'Blocked'].map((status, index) => ({
-        id: `TASK-${index}`, title: LONG, status, priority: 'high', ordinal: null, description: `${LONG}\n${LONG}`, checks: [{ text: LONG, isDone: true }], path: `backlog/tasks/${LONG}.md`,
-      })),
-    },
-    atlas: { root: '/repo/home', files: 40 },
-    chat: [{ who: 'You', text: LONG, at: AT }, { who: 'Claude', text: `${LONG}\n\n${LONG}`, at: AT }],
-    runs: [1, 2, 3].map(index => ({ kind: 'workflow' as const, name: LONG, ms: index * 60000, at: AT })),
-    others: [{ id: 'o', name: LONG, state: 'Waiting: permission', startedAt: AT - 1000, at: AT }],
-    view: { ...EMPTY_VIEW, message: 1, task: 'TASK-1', isDoneShown: true },
-    now: AT,
-    limits: { stalledMs: 120000, stalledShellMs: 600000, retryCount: 3 },
-    reviewLines: 300,
-  }
-}
+import { full } from './model'
 
 test('no row of any tab is wider than the pane, and no row breaks a line', () => {
   for (const columns of [28, 36, 50, 71, 72, 100, 160]) {

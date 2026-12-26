@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { changedPaths, labelOf, lightsOf, parseTree, plotsOf } from '../hooks/atlas'
+import { changedPaths, labelOf, lightsOf, named, parseTree, plotsOf } from '../hooks/atlas'
 import { width } from '../hooks/format'
 import { colorsAt, dotsOf, fileAt, isResting } from '../hooks/glow'
 
@@ -48,4 +48,13 @@ test('a name with control or bidi characters never reaches the map, nor lights i
   expect(plots.flatMap(one => one.names).length).toBe(10)
   expect(lightsOf(plots, bad.map(path => ({ path: `/r/${path}`, root: '/r', isEdit: true, at: 1 })), '/r')).toEqual([])
   expect(plotsOf([{ path: bad[0] ?? '', size: 1 }], 60, 10)).toEqual([])
+})
+
+test('a big repository sends no more names than one drawing holds', () => {
+  const many = Array.from({ length: 4000 }, (_, index) => ({ path: `packages/module-${index % 40}/src/components/SomeComponentName${index}.tsx`, size: 900 }))
+  const plots = plotsOf(many, 107, 16)
+  const lights = lightsOf(plots, [{ path: `/r/${many[7]?.path}`, root: '/r', isEdit: true, at: 1 }], '/r')
+  const sent = named(plots, lights)
+  expect(JSON.stringify({ plots: sent, lights }).length).toBeLessThan(60000)
+  expect(sent[lights[0]?.plot ?? 0]?.names[lights[0]?.tile ?? 0]).toBe(many[7]?.path)
 })

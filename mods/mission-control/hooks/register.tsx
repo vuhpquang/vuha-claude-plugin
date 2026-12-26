@@ -1,12 +1,12 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register, RenderChildren } from 'claude-code'
+import type { EngineInterface, Register, RenderChildren, RenderElement } from 'claude-code'
 
 import type { Message, OtherSession, Repo, Rule, Run, RunKind, Task } from '../types'
 import { addAgent, callEnded, callStarted, callText, endAgent, errorKeyOf, MAIN, newAgent, openCalls, patchAgent } from './agents'
-import { changedPaths, lightsOf, parseTree, plotsOf, TREE } from './atlas'
+import { changedPaths, lightsOf, named, parseTree, plotsOf, TREE } from './atlas'
 import type { AtlasFile, Plot } from './atlas'
 import { CHECKLISTS, compareIds, DEFAULT_STATUSES, EMPTY_BACKLOG, MAX_TASKS, parseChecklist, parseConfig, parseTask } from './backlog'
-import { clip, flat, segsWidth } from './format'
+import { clip, fitting, flat, scopeOf, segsWidth } from './format'
 import type { Seg, Tone } from './format'
 import { moves } from './motion'
 import { configuredHooks, EMPTY_SESSION, EMPTY_VIEW, hooksOf, isReview, promptText, rulePlaces, shortPath } from './observe'
@@ -875,8 +875,9 @@ export const register: Register = (on, options) => {
       if (Client === null) return <Text dimColor>Bản đồ chỉ vẽ được trong terminal và app desktop.</Text>
       const touched = state.files.filter(one => one.root === root && one.path.startsWith(`${root}/`))
       const plots = plotsFor(root, touched.map(one => one.path.slice(root.length + 1)), columns, rows)
+      const lights = lightsOf(plots, touched, root)
 
-      return <Client key="map" module="./map.tsx" width={columns} height={rows + 1} props={{ plots, lights: lightsOf(plots, touched, root), columns, rows, isLive: canMove }} />
+      return <Client key="map" module="./map.tsx" width={columns} height={rows + 1} props={{ plots: named(plots, lights), lights, columns, rows, isLive: canMove }} />
     }
     const draw = (part: string) => (row: Row, y: number) => (
       <Box flexDirection="row" height={row[0]?.map === undefined ? 1 : row[0].map.rows + 1} flexShrink={0}>
@@ -891,22 +892,28 @@ export const register: Register = (on, options) => {
 
           return [
             ...(isMarked ? [pieces([first], `${part}-${y}-${x}`)] : []),
-            <Button key={key} plain hover={{ scope: key, inverse: false }} onPress={() => act($, action)}>{paint(isMarked ? item.segs.slice(1) : item.segs, key)}</Button>,
+            <Button key={key} plain hover={{ scope: scopeOf(key), inverse: false }} onPress={() => act($, action)}>{paint(isMarked ? item.segs.slice(1) : item.segs, scopeOf(key))}</Button>,
           ]
         })}
       </Box>
     )
 
+    // One drawing holds 100,000 characters; past that the engine shows nothing.
+    const whole = (rows: RenderElement[]) => {
+      const count = fitting(rows.map(one => JSON.stringify(one).length), 80000)
+
+      return count === rows.length ? rows : [...rows.slice(0, count), <Text dimColor>{`… còn ${rows.length - count} dòng chưa hiện`}</Text>]
+    }
     if (isInline && !state.view.isExpanded) return <Box flexDirection="column" width={columns}>{miniRows(state, columns).map(draw('mini'))}</Box>
     // The frame above the prompt fits its tree and scrolls it itself.
     if (isInline) {
-      return <Box flexDirection="column" width={columns}>{expandedRows(state, columns).map(draw('all'))}</Box>
+      return <Box flexDirection="column" width={columns}>{whole(expandedRows(state, columns).map(draw('all')))}</Box>
     }
 
     return (
       <Box flexDirection="column" width={columns}>
         <Box flexDirection="column" flexShrink={0}>{headRows(state, columns).map(draw('head'))}</Box>
-        <Box flexDirection="column" overflowY="scroll">{bodyRows(state, columns).map(draw('body'))}</Box>
+        <Box flexDirection="column" overflowY="scroll">{whole(bodyRows(state, columns).map(draw('body')))}</Box>
       </Box>
     )
   })
