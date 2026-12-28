@@ -587,35 +587,63 @@ const history = (model: Model, columns: number): Row[] => {
 // A row of a list that opens in place: `▸ name` folded, `▾ name` with its details under it.
 type Listed = { key: string; id: string; name: string; set: string; description: string; path: string; body?: string }
 
-const listRows = (items: readonly Listed[], columns: number, open: string, right: (item: Listed) => Seg[], detail: (item: Listed) => Row[]): Row[] =>
+const listRows = (items: readonly Listed[], columns: number, open: string, right: (item: Listed) => Seg[], detail: (item: Listed) => Row[], closed = ''): Row[] =>
   items.flatMap((item): Row[] => {
     const isOpen = item.key === open
     const head = press(
-      line([seg(isOpen ? '▾ ' : '▸ ', 'dim'), seg(item.name, 'normal', true)], columns, right(item)),
+      line([seg(`${closed === '' ? '' : '  '}${isOpen ? '▾ ' : '▸ '}`, 'dim'), seg(item.name, 'normal', isOpen)], columns, right(item)),
       columns,
-      { kind: 'view', patch: { open: isOpen ? '' : item.key } },
+      { kind: 'view', patch: { open: isOpen ? closed : item.key } },
       `open-${item.key}`,
     )
 
     return isOpen ? [head, ...detail(item), blank] : [head]
   })
 
+const GROUP = 60
+
+// A long list in groups, one per plugin, one open at a time: a drawing holds only
+// so much. A plugin with very many is split. An open item keeps its group open.
+const groupRows = (items: readonly Listed[], columns: number, open: string, prefix: string, right: (item: Listed) => Seg[], detail: (item: Listed) => Row[], isUsed: (item: Listed) => boolean): Row[] =>
+  [...new Set(items.map(one => one.set))].flatMap((set): Row[] => {
+    const all = items.filter(one => one.set === set)
+    const parts = Math.ceil(all.length / GROUP)
+
+    return Array.from({ length: parts }, (_, at) => all.slice(at * GROUP, (at + 1) * GROUP)).flatMap((part, at): Row[] => {
+      const key = `${prefix}-set:${set}#${at}`
+      const isOpen = open === key || part.some(one => one.key === open)
+      const used = part.filter(isUsed).length
+      const head = press(
+        line(
+          [seg(isOpen ? '▾ ' : '▸ ', 'dim'), seg(set === '' ? 'Của bạn' : set, 'info', true), seg(parts > 1 ? ` ${at + 1}/${parts}` : '', 'dim')],
+          columns,
+          [seg(`${used > 0 ? `${used} đã dùng · ` : ''}${part.length}`, 'dim')],
+        ),
+        columns,
+        { kind: 'view', patch: { open: isOpen ? '' : key } },
+        `open-${key}`,
+      )
+
+      return isOpen ? [head, ...listRows(part, columns, open, right, detail, key), blank] : [head]
+    })
+  })
+
 const infoRows = (item: Listed, columns: number): Row[] => [
-  ...(item.description === '' ? [text([seg('  Không có mô tả.', 'dim')])] : wrap(item.description, columns - 2).map(one => text([seg(`  ${one}`)]))),
-  ...(item.path === '' ? [] : [text(line([seg(`  ${item.path}`, 'dim')], columns))]),
+  ...wrap(item.description || 'Không có mô tả.', columns - 4).map(one => text([seg(`    ${one}`, item.description === '' ? 'dim' : 'normal')])),
+  text(line([seg(`    ${shortPath(item.path, columns - 4)}`, 'dim')], columns)),
 ]
 
 // The steps a skill reported when it ran in this session.
 const stepRows = (skill: Skill, now: number, columns: number): Row[] => {
   const { total } = stepOf(skill)
-  if (total === 0) return note('  Đã dùng, nhưng skill này không liệt kê step.', columns)
+  if (total === 0) return [text(line([seg('    Đã dùng, skill này không liệt kê step.', 'dim')], columns))]
 
   return skill.steps.map((step, at) => {
     const icon = step.isInferred && step.status !== 'pending' ? seg('≈ ', 'warn') : step.status === 'done' ? seg('● ', 'info') : seg(`${ICON[step.status]} `, TONE[step.status])
     const time = step.startedAt === 0 ? '' : elapsed(step, now)
 
     return text(
-      line([seg('  '), icon, seg(pad(String(at + 1), 3), 'dim'), seg(step.title, step.status === 'pending' ? 'dim' : 'normal', step.status === 'running')], columns, time === '' ? [] : [seg(time, 'dim')]),
+      line([seg('    '), icon, seg(pad(String(at + 1), 3), 'dim'), seg(step.title, step.status === 'pending' ? 'dim' : 'normal', step.status === 'running')], columns, time === '' ? [] : [seg(time, 'dim')]),
     )
   })
 }
@@ -644,28 +672,28 @@ const skillsTab = (model: Model, columns: number): Row[] => {
       'Skills',
       `${items.length} có sẵn · ${usedCount} đã dùng`,
       columns,
-      listRows(
-        items,
-        columns,
-        model.view.open,
-        item => {
-          const used = usedOf(item.id)
+      items.length === 0
+        ? note('Không tìm thấy skill nào trên máy.', columns)
+        : groupRows(
+            items,
+            columns,
+            model.view.open,
+            'skill',
+            item => {
+              const used = usedOf(item.id)
 
-          return [
-            ...(used === undefined ? [] : [seg(`${ICON[used.status]} `, TONE[used.status]), seg(`${countOf(used)}  `, 'dim')]),
-            seg(item.set === '' ? 'của bạn' : item.set, 'dim'),
-          ]
-        },
-        item => {
-          const used = usedOf(item.id)
+              return used === undefined ? [] : [seg(`${ICON[used.status]} `, TONE[used.status]), seg(used.steps.length > 0 ? countOf(used) : 'đã dùng', 'dim')]
+            },
+            item => {
+              const used = usedOf(item.id)
 
-          return [...infoRows(item, columns), ...(used === undefined ? [] : stepRows(used, model.now, columns))]
-        },
-      ),
+              return [...infoRows(item, columns), ...(used === undefined ? [] : stepRows(used, model.now, columns))]
+            },
+            item => usedOf(item.id) !== undefined,
+          ),
       'dim',
       running !== undefined,
     ),
-    ...(items.length === 0 ? note('Không tìm thấy skill nào trên máy.', columns) : []),
     ...(current === null
       ? []
       : section('Current step', `${index + 1}/${total} · ${elapsed(current, model.now)}`, columns, [
@@ -728,7 +756,7 @@ const agentsTab = (model: Model, columns: number): Row[] => {
   const main = found.get('main')
   const isWide = columns >= WIDE
   const items: Listed[] = model.agentCatalog.map(one => ({ key: `agent:${one.id}`, id: one.id, name: one.name, set: one.set, description: one.description, path: one.path }))
-  const ran = (name: string) => model.agents.filter(one => one.type === name && one.id !== 'main').length
+  const ran = (id: string) => model.agents.filter(one => one.type === id && one.id !== 'main').length
   const rows = [...live]
     .sort((a, b) => Number(found.has(b.id)) - Number(found.has(a.id)))
     .slice(0, 20)
@@ -756,12 +784,14 @@ const agentsTab = (model: Model, columns: number): Row[] => {
       columns,
       items.length === 0
         ? note('Không tìm thấy agent nào trên máy.', columns)
-        : listRows(
+        : groupRows(
             items,
             columns,
             model.view.open,
-            item => [...(ran(item.name) > 0 ? [seg(`${ran(item.name)} lần  `, 'dim')] : []), seg(item.set === '' ? 'của bạn' : item.set, 'dim')],
+            'agent',
+            item => (ran(item.id) > 0 ? [seg(`${ran(item.id)} lần`, 'dim')] : []),
             item => infoRows(item, columns),
+            item => ran(item.id) > 0,
           ),
     ),
   ]

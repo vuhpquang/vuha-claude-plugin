@@ -1,11 +1,13 @@
 import type { CatalogEntry } from '../types'
 import { clip, flat } from './format'
 
-export const DESCRIPTION_CHARS = 400
+export const DESCRIPTION_CHARS = 1500
 export const RULE_CHARS = 4000
-/** Largest file read whole for a rule, and for a skill's front matter. */
-export const RULE_FILE_BYTES = 256 * 1024
-export const CATALOG_FILE_BYTES = 64 * 1024
+/** How much of a file is read, from its start. */
+export const HEAD_LENGTH = 64 * 1024
+
+// Control characters could move the terminal's cursor; line breaks stay.
+export const plain = (text: string) => text.replace(/\r\n?/g, '\n').replace(/\t/g, '  ').replace(/[^\P{C}\n]/gu, '')
 
 export const clipText = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text)
 
@@ -30,10 +32,11 @@ export const frontmatter = (text: string): { meta: Record<string, string>; body:
   return { meta, body: text.slice(match[0].length) }
 }
 
-// A file's entry; the file name stands in when its front matter has no name.
-export const entryOf = (text: string, fallback: string, set: string, path: string): CatalogEntry | null => {
+// A file's entry. A skill or command goes by its file's name, as Claude Code
+// runs it; an agent by the name its front matter gives.
+export const entryOf = (text: string, file: string, set: string, path: string, kind: 'skill' | 'agent'): CatalogEntry | null => {
   const { meta } = frontmatter(text)
-  const name = clip(flat(meta.name || fallback), 80)
+  const name = clip(flat((kind === 'agent' && meta.name) || file), 80)
   if (name === '') return null
 
   return {
@@ -45,12 +48,14 @@ export const entryOf = (text: string, fallback: string, set: string, path: strin
   }
 }
 
-// The folders of the plugins Claude Code has installed, each with its plugin's name.
-export const installedFolders = (installed: unknown): { set: string; path: string }[] => {
+// The folders of the plugins Claude Code has installed and turned on, each with
+// its plugin's name. With no word on which are on, all of them.
+export const installedFolders = (installed: unknown, enabled?: unknown): { set: string; path: string }[] => {
   const plugins = (installed as { plugins?: Record<string, unknown> } | null)?.plugins ?? {}
+  const isOn = (key: string) => typeof enabled !== 'object' || enabled === null || Boolean((enabled as Record<string, unknown>)[key])
 
   return Object.entries(plugins).flatMap(([key, value]) =>
-    Array.isArray(value)
+    Array.isArray(value) && isOn(key)
       ? value.flatMap((one: { installPath?: unknown } | null) => {
           const path = one?.installPath
 
