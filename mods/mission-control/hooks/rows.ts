@@ -12,8 +12,10 @@ export type Action =
   | { kind: 'send'; text: string }
   | { kind: 'switch'; choice: Choice }
   | { kind: 'git'; verb: 'fetch' | 'pull' }
-  /** Read the merge requests again. */
+  /** Read the merge requests: nothing but this press ever does. */
   | { kind: 'mrs' }
+  /** Let the token go to the repository's host, from now on. */
+  | { kind: 'trust' }
 
 // One piece of a row; with an action it is a button.
 // `map` stands for the map of the repository, that many rows tall; `code` for a

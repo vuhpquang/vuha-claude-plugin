@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderChildren, RenderElement } from 'claude-code'
 
-import type { Branches, CatalogEntry, Changes, MergeRequests, Message, OtherSession, Repo, Rule, Run, RunKind, Tab, Task, View } from '../types'
+import type { Branches, CatalogEntry, Changes, MergeRequests, Message, OtherSession, Place, Repo, Rule, Run, RunKind, Tab, Task, View } from '../types'
 import { addAgent, callEnded, callStarted, callText, endAgent, errorKeyOf, MAIN, newAgent, openCalls, patchAgent } from './agents'
 import { changedPaths, lightsOf, named, parseTree, plotsOf, TREE } from './atlas'
 import type { AtlasFile, Plot } from './atlas'
@@ -15,12 +15,11 @@ import type { DiffRow } from './diff'
 import { clip, fitting, flat, scopeOf, segsWidth } from './format'
 import type { Seg, Tone } from './format'
 import { backPatch, bandHead, changesPatch, filterKey, isShowing, openBranches } from './git-view'
-import { toMergeRequest } from './gitlab'
-import type { GitlabMr } from './gitlab'
 import { moves } from './motion'
 import { firstPrompt, HEAD_BYTES, idOf } from './resume'
 import { configuredHooks, EMPTY_SESSION, EMPTY_VIEW, hooksOf, isReview, promptText, rulePlaces, shortPath } from './observe'
 import { parsePlan, PLAN_INPUT_SCHEMA, PLAN_TOOL_DESCRIPTION, PLAN_TOOL_NAME, summary } from './plan'
+import { aliasHost, fromGithub, fromGitlab, GITHUB_QUERY, isKnown, parseRemote, placeOf } from './requests'
 import type { Action, Row } from './rows'
 import { addRuns, readRuns, RUNS_KEY } from './runs'
 import { fillSkill, finishSkills, INPUT_SCHEMA, parseReport, reportStep, settleSkills, skillPlaces, startSkill, stepOf, TOOL_DESCRIPTION, TOOL_NAME, typedSkill } from './skills'
@@ -52,7 +51,7 @@ const NO_BRANCHES: Branches = { root: '', list: [], busy: '', error: '' }
 
 const changes = atom({ plugin: 'mission-control', key: 'changes' } as const, NO_CHANGES)
 const branches = atom({ plugin: 'mission-control', key: 'branches' } as const, NO_BRANCHES)
-const NO_MRS: MergeRequests = { mine: [], toReview: [], at: 0, isLoading: false, error: '' }
+const NO_MRS: MergeRequests = { root: '', place: null, isKnown: false, list: [], at: 0, isLoading: false, error: '' }
 const mrs = atom({ plugin: 'mission-control', key: 'mrs' } as const, NO_MRS)
 const files = atom({ plugin: 'mission-control', key: 'files' } as const, [])
 const chat = atom({ plugin: 'mission-control', key: 'chat' } as const, [])
@@ -427,42 +426,96 @@ const remoteGit = async ($: EngineInterface, verb: 'fetch' | 'pull') => {
 
 // ------------------------------------------------------------- merge requests
 
-const MRS_MS = 5 * 60 * 1000
+// Presses closer together than this ask once.
+const MRS_REST_MS = 5000
+const TRUSTED = 'trusted-hosts'
 
-const fetchMrs = async ($: EngineInterface) => {
-  const api = (config.gitlabApiUrl || (await $.env.get('GITLAB_API_URL')) || '').replace(/\/+$/, '')
-  const token = (await $.env.get('GITLAB_PERSONAL_ACCESS_TOKEN')) || (await $.env.get('GITLAB_TOKEN')) || ''
-  if (!/^https?:\/\//.test(api) || token === '') {
-    throw new Error(`Chưa có ${token === '' ? 'token: đặt biến môi trường GITLAB_PERSONAL_ACCESS_TOKEN' : 'địa chỉ GitLab: đặt GitLab API URL trong /config hoặc biến môi trường GITLAB_API_URL'}.`)
+const gitlabApi = async ($: EngineInterface) => (config.gitlabApiUrl || (await $.env.get('GITLAB_API_URL')) || '').replace(/\/+$/, '')
+
+const trustedHosts = async ($: EngineInterface) => {
+  const known = await $.store.get(TRUSTED).catch(() => null)
+
+  return Array.isArray(known) ? known.filter((one): one is string => typeof one === 'string') : []
+}
+
+// Which site the repository is on, from its remote: read from this machine alone.
+const readPlace = async ($: EngineInterface) => {
+  const home = await homeRepo($)
+  if (home === undefined || home.branch === '') return
+  const { root } = home
+  const run = async (args: string[]) => (await $.process.run([...gitIn(root), ...args], { timeoutMs: 5000, env: GIT_ENV }).catch(() => null))?.stdout.trim() ?? ''
+  const first = (await run(['remote'])).split('\n').filter(Boolean)
+  const name = first.includes('origin') ? 'origin' : first[0]
+  let remote = name === undefined || name.startsWith('-') ? null : parseRemote(await run(['remote', 'get-url', name]))
+  if (remote?.isSsh === true) {
+    const alias = aliasHost((await $.process.run(['ssh', '-G', remote.host], { timeoutMs: 5000 }).catch(() => null))?.stdout ?? '')
+    remote = parseRemote(`git@${alias || remote.host}:${remote.path}`)
   }
+  const api = await gitlabApi($)
+  const place = remote === null ? null : placeOf(remote, api)
+  const isAllowed = place !== null && isKnown(place, api, await trustedHosts($))
+  await update($, mrs, one => {
+    const isSame = one.root === root && one.place?.api === place?.api && one.place?.path === place?.path
+
+    return { ...(isSame ? one : NO_MRS), root, place, isKnown: isAllowed }
+  })
+}
+
+const askGithub = async ($: EngineInterface, { host, path }: Place) => {
+  const [owner = '', name = ''] = path.split('/')
+  const found = await $.process
+    .run(['gh', 'api', 'graphql', '--hostname', host, '-f', `query=${GITHUB_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`], { timeoutMs: 20000, env: { GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1' } })
+    .catch(() => null)
+  if (found === null) throw new Error('Cần lệnh gh: cài bằng brew install gh, rồi chạy gh auth login.')
+  if (found.exitCode !== 0) throw new Error(found.stderr.trim().split('\n')[0] || `gh dừng với mã ${found.exitCode}.`)
+
+  return fromGithub(JSON.parse(found.stdout))
+}
+
+const askGitlab = async ($: EngineInterface, { api, path }: Place) => {
+  const token = (await $.env.get('GITLAB_PERSONAL_ACCESS_TOKEN')) || (await $.env.get('GITLAB_TOKEN')) || ''
+  if (token === '') throw new Error('Chưa có token: đặt biến môi trường GITLAB_PERSONAL_ACCESS_TOKEN (scope read_api).')
   // A redirect would carry the token to wherever it points.
-  const get = async (path: string): Promise<unknown> => {
-    const found = await $.http.fetch(`${api}${path}`, { headers: { 'PRIVATE-TOKEN': token }, timeoutMs: 15000, redirect: 'manual' })
-    if (!found.ok) throw new Error(`GitLab trả về ${found.status} cho ${path.split('?')[0] ?? path}.`)
+  const get = async (route: string): Promise<unknown> => {
+    const found = await $.http.fetch(`${api}${route}`, { headers: { 'PRIVATE-TOKEN': token }, timeoutMs: 15000, redirect: 'manual' })
+    if (!found.ok) throw new Error(`GitLab trả về ${found.status} cho ${route.split('?')[0] ?? route}.`)
 
     return JSON.parse(found.text)
   }
-  const me = (await get('/user')) as { id: number }
-  const [mine, toReview] = await Promise.all([
-    get('/merge_requests?scope=created_by_me&state=opened&per_page=30'),
-    get(`/merge_requests?scope=all&state=opened&reviewer_id=${Number(me.id)}&per_page=30`),
-  ])
+  const [me, list] = await Promise.all([get('/user'), get(`/projects/${encodeURIComponent(path)}/merge_requests?state=opened&order_by=updated_at&per_page=50`)])
 
-  return { mine: (mine as GitlabMr[]).map(toMergeRequest), toReview: (toReview as GitlabMr[]).map(toMergeRequest) }
+  return fromGitlab(list, Number((me as { id?: number }).id))
 }
 
+// Called by a press of the person's and by nothing else: no timer, no opening of a view.
 const readMrs = async ($: EngineInterface) => {
-  if ((await read($, mrs)).isLoading) return
-  mrsAt = await $.clock.now()
+  await readPlace($)
+  const { place, isKnown: isAllowed, isLoading } = await read($, mrs)
+  const startedAt = await $.clock.now()
+  if (place === null || !isAllowed || isLoading) return
+  if (startedAt - mrsAt < MRS_REST_MS) {
+    $.ui.toast('Vừa đọc xong, đợi vài giây rồi bấm lại.')
+
+    return
+  }
+  mrsAt = startedAt
   await update($, mrs, one => ({ ...one, isLoading: true }))
   try {
-    const found = await fetchMrs($)
+    const list = await (place.kind === 'github' ? askGithub($, place) : askGitlab($, place))
     const at = await $.clock.now()
-    await update($, mrs, () => ({ ...found, at, isLoading: false, error: '' }))
+    await update($, mrs, one => ({ ...one, list, at, isLoading: false, error: '' }))
   } catch (reason) {
     const error = reason instanceof Error ? reason.message : String(reason)
     await update($, mrs, one => ({ ...one, isLoading: false, error }))
   }
+}
+
+const trustPlace = async ($: EngineInterface) => {
+  const { place } = await read($, mrs)
+  if (place === null) return
+  const known = await trustedHosts($)
+  await $.store.set(TRUSTED, [...known.filter(one => one !== place.api), place.api].slice(-50))
+  await readPlace($)
 }
 
 // ------------------------------------------------------------- workflows
@@ -646,8 +699,8 @@ const tick = async ($: EngineInterface) => {
       isChangesStale = false
       await quietly(() => readChanges($))
     }
-    // Not waited for: a server out of reach must not hold up the rest.
-    if (at - mrsAt >= MRS_MS && isShowing(before.view, 'mrs') && (await isShown($))) void quietly(() => readMrs($))
+    // Only which site it is, from the remote: the site itself is asked when the person presses.
+    if (before.view.tab === 'workspace' && before.mrs.root !== before.repos.find(one => one.isHome)?.root) await quietly(() => readPlace($))
     if (isBacklogStale) {
       isBacklogStale = false
       await quietly(() => readBacklog($))
@@ -886,6 +939,7 @@ const act = async ($: EngineInterface, action: Action) => {
       await quietly(() => $.ui.focus({ requestId: PANE, key: filterKey(shown) }))
       await quietly(() => readBranches($))
     }
+    if (patch.workspace === 'mrs') await quietly(() => readPlace($))
     if (patch.workspace === 'changes') {
       isChangesStale = false
       await quietly(() => readChanges($))
@@ -896,6 +950,8 @@ const act = async ($: EngineInterface, action: Action) => {
     await remoteGit($, action.verb)
   } else if (action.kind === 'mrs') {
     await readMrs($)
+  } else if (action.kind === 'trust') {
+    await trustPlace($)
   } else if (action.kind === 'send') {
     await $.prompt.submit({ text: action.text, asUser: true })
   } else if (action.kind === 'fill') {
@@ -918,10 +974,10 @@ const openPane = async ($: EngineInterface) => {
 }
 
 // `/mc changes`, `/mc branches`, `/mc mr` or a tab's name: where to open the pane.
-const placeOf = (word: string, shown: View, isClosed: boolean): Partial<View> | null => {
+const patchFor = (word: string, shown: View, isClosed: boolean): Partial<View> | null => {
   if (word === 'changes') return changesPatch
   if (word === 'branches' || word === 'branch') return openBranches(shown, isClosed)
-  if (word === 'mr' || word === 'mrs') return { tab: 'workspace', workspace: 'mrs' }
+  if (['mr', 'mrs', 'pr', 'prs'].includes(word)) return { tab: 'workspace', workspace: 'mrs' }
 
   return TABS.some(one => one.id === word) ? { tab: word as Tab } : null
 }
@@ -1231,7 +1287,7 @@ export const register: Register = (on, options) => {
       return { text: `Đã ghim ${root.split('/').at(-1) ?? root}.` }
     }
     if (verb !== '') {
-      const patch = rest.length > 0 ? null : placeOf(verb, { ...EMPTY_VIEW, ...(await read($, view)) }, !(await isShown($)))
+      const patch = rest.length > 0 ? null : patchFor(verb, { ...EMPTY_VIEW, ...(await read($, view)) }, !(await isShown($)))
       if (patch === null) return { text: 'Usage: /mc, /mc changes, /mc branches, /mc mr, /mc <tab>, /mc add <path>, /mc remove <path>' }
       const placed = await openAt($, patch)
 

@@ -145,23 +145,38 @@ export type Branches = {
   error: string
 }
 
-export type MergeRequest = {
-  id: number
-  iid: number
-  title: string
-  url: string
-  project: string
-  author: string
-  /** GitLab's `detailed_merge_status`. */
-  status: string
-  isDraft: boolean
-  hasConflicts: boolean
-  notes: number
+/** Where the session's repository is hosted, from its git remote. */
+export type Place = {
+  kind: 'github' | 'gitlab'
+  host: string
+  /** `group/app`, as the host names it. */
+  path: string
+  /** Where a token would be sent: the address of GitLab's API, or GitHub's host. */
+  api: string
 }
 
+export type MergeRequest = {
+  number: number
+  title: string
+  url: string
+  author: string
+  /** The branch it would merge. */
+  branch: string
+  /** What stands in its way, in a few words; `ready` when nothing does. */
+  state: string
+  notes: number
+  isMine: boolean
+  isToReview: boolean
+}
+
+/** The open merge requests of the session's repository, as they were when last asked for. */
 export type MergeRequests = {
-  mine: MergeRequest[]
-  toReview: MergeRequest[]
+  /** The repository `place` was read for; '' before the first read. */
+  root: string
+  place: Place | null
+  /** The person let their token go to that place. */
+  isKnown: boolean
+  list: MergeRequest[]
   /** When they were last read; 0 before the first read. */
   at: number
   isLoading: boolean

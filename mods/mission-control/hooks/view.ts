@@ -11,7 +11,7 @@ import { elapsed, flow, flowList, ICON, sequence, sequenceList, timeline, TONE }
 import { bar, clip, clipSegs, day, duration, flat, hour, line, moment, moving, pad, seg, segsWidth, tokens, width, wrap } from './format'
 import type { Seg, Tone } from './format'
 import { branchPatch, branchRows, branchSegs, changesPatch, changesRows, isShowing } from './git-view'
-import { mrRows } from './mr-view'
+import { mrRows, requestWord } from './mr-view'
 import { progress } from './plan'
 import { blank, button, chip, flow as flowItems, note, press, section, shortPath, switcher, text, WIDE, withButton } from './rows'
 import type { Item, Row } from './rows'
@@ -457,7 +457,7 @@ const messageLine = (one: Message, columns: number, right: Seg[] = []) =>
 const workspace = (model: Model, columns: number): Row[] => {
   const { workspace: shown } = model.view
   const count = model.repos.find(one => one.isHome)?.files ?? 0
-  const options = [['repos', 'Repos'], ['changes', count > 0 ? `Changes ${count}` : 'Changes'], ['branches', 'Branches'], ['mrs', model.mrs.toReview.length > 0 ? `MR ${model.mrs.toReview.length}` : 'MR']] as const
+  const options = [['repos', 'Repos'], ['changes', count > 0 ? `Changes ${count}` : 'Changes'], ['branches', 'Branches'], ['mrs', requestWord(model.mrs.place)]] as const
 
   return [
     ...flowItems(switcher(options, shown, id => (id === 'branches' ? { workspace: id, back: null } : { workspace: id })), columns),

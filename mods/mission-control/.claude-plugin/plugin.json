@@ -1,7 +1,7 @@
 {
   "name": "mission-control",
-  "version": "0.10.0",
-  "description": "A pane that shows what the session is doing: model, effort and context window, plan and backlog, uncommitted changes, branches and GitLab merge requests, skills and their steps, workflow phases, agents, alerts, repos, chat, rules and hooks",
+  "version": "0.11.0",
+  "description": "A pane that shows what the session is doing: model, effort and context window, plan and backlog, uncommitted changes, branches and the repo's GitHub or GitLab merge requests, skills and their steps, workflow phases, agents, alerts, repos, chat, rules and hooks",
   "author": {
     "name": "vu.ha"
   },
@@ -70,7 +70,7 @@
     "gitlabApiUrl": {
       "type": "string",
       "title": "GitLab API URL",
-      "description": "e.g. https://gitlab.example.com/api/v4. Empty: the GITLAB_API_URL environment variable. The token is read from GITLAB_PERSONAL_ACCESS_TOKEN or GITLAB_TOKEN.",
+      "description": "Only for a GitLab whose API is not at https://<host>/api/v4; otherwise the host comes from the repo's git remote. Empty: the GITLAB_API_URL environment variable. The token is read from GITLAB_PERSONAL_ACCESS_TOKEN or GITLAB_TOKEN.",
       "default": ""
     }
   }

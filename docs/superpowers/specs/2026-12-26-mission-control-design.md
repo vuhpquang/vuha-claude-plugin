@@ -115,7 +115,9 @@ Mod chỉ đọc backlog. **▶ Start** và **+ Add task** điền sẵn prompt 
 `branch-bar` và `mr-panel` được gộp tiếp ở 0.10.0:
 
 - **Dòng trên ô nhập** có thêm tên nhánh và nút pull. Mở danh sách nhánh từ đây (pane đang đóng) thì chọn xong pane đóng lại và con trỏ về ô nhập. Pull lỗi thì báo bằng toast. Lệnh `/pull` được giữ; `/branch` thì không, vì Claude Code đã dùng tên đó.
-- **MR:** chỉ đọc GitLab khi mục này đang mở, tối đa mỗi 5 phút một lần, và không chặn các việc nền khác. Địa chỉ lấy từ `gitlabApiUrl` hoặc `GITLAB_API_URL`, không đoán theo remote của repo, vì token sẽ bị gửi tới nơi repo chỉ định. Không đi theo redirect cũng vì lý do đó. Đọc lỗi thì giữ danh sách cũ.
+- **MR / PR** (viết lại ở 0.11.0): repo nằm ở đâu thì đọc từ remote của chính nó, bằng lệnh git chạy trong máy. github.com và GitHub Enterprise đọc qua `gh`, GitLab đọc qua API của host đó.
+  - Chỉ gọi mạng khi người dùng bấm **Làm mới**: không có timer, mở mục này cũng không gọi. Hai lần đọc cách nhau ít nhất 5 giây. Đọc lỗi thì giữ danh sách cũ.
+  - Remote do repo khai, nên token chỉ gửi tới github.com (qua `gh`), tới địa chỉ người dùng tự đặt (`gitlabApiUrl`, `GITLAB_API_URL`), hoặc tới host họ đã bấm **Cho phép**. Không đi theo redirect cũng vì lý do đó.
 
 ## Code map
 

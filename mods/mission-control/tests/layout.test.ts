@@ -27,7 +27,7 @@ test('no row of any tab is wider than the pane, and no row breaks a line', () =>
 
 test('an empty session draws every tab', () => {
   const model = full()
-  const empty: Model = { ...model, session: EMPTY_SESSION, usage: null, skills: [], workflows: [], agents: [], rules: [], hooks: [], repos: [], files: [], chat: [], plan: { goal: null, steps: [] }, backlog: EMPTY_BACKLOG, changes: { root: '', files: [], note: '', diffs: 0 }, branches: { root: '', list: [], busy: '', error: '' }, mrs: { mine: [], toReview: [], at: 0, isLoading: false, error: '' }, atlas: { root: '', files: 0 }, runs: [], others: [] }
+  const empty: Model = { ...model, session: EMPTY_SESSION, usage: null, skills: [], workflows: [], agents: [], rules: [], hooks: [], repos: [], files: [], chat: [], plan: { goal: null, steps: [] }, backlog: EMPTY_BACKLOG, changes: { root: '', files: [], note: '', diffs: 0 }, branches: { root: '', list: [], busy: '', error: '' }, mrs: { root: '', place: null, isKnown: false, list: [], at: 0, isLoading: false, error: '' }, atlas: { root: '', files: 0 }, runs: [], others: [] }
   for (const { id } of TABS) expect(bodyRows({ ...empty, view: { ...EMPTY_VIEW, tab: id } }, 50).length).toBeGreaterThan(1)
   expect(bandLine(empty, 80)).toBe(null)
 })

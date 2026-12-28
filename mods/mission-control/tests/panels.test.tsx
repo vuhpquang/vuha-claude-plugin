@@ -1,4 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
+import type { TestBody } from 'claude-code/testing'
 
 import { bandLine, bodyRows, headRows, miniRows } from '../hooks/view'
 import type { Row } from '../hooks/rows'
@@ -220,54 +221,113 @@ test('pane closed: the band has the branch and a pull, and choosing a branch clo
   await band.unmount()
 })
 
-test('merge requests are read with the token, linked, and sent to review', async ($, on) => {
-  const asked: { url: string; token: string; redirect: string }[] = []
+const QUIET_MS = 10 * 60 * 1000
+
+type Site = { remote: string; env?: Record<string, string>; gh?: () => ReturnType<typeof ran> }
+
+// A session in /repo with that remote; what it asked of the network is in `calls`.
+const hosted = async ($: Parameters<TestBody>[0], on: Parameters<TestBody>[1], site: Site) => {
+  const calls: { url: string; token: string; redirect: string }[] = []
+  const commands: string[] = []
   const sent: string[] = []
-  let status = 200
+  const status = { code: 200 }
   const clock = mock.clock(on)
   mock.store(on)
-  mock.env(on, { HOME: '/u', GITLAB_API_URL: 'https://gitlab.example.com/api/v4/', GITLAB_TOKEN: 'secret' })
+  mock.env(on, { HOME: '/u', ...site.env })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.id', () => ({ value: 's1' }))
-  on('session.cwd', () => ({ value: '/w' }))
+  on('session.cwd', () => ({ value: '/repo' }))
   on('session.model', () => ({ value: 'Opus 5.6' }))
   on('settings.read', () => ({ value: {} }) as never)
   on('command.register', () => ({ value: { command: 'mc' } }))
   on('tool.register', () => ({ value: { tool: 'mcp__mission-control__step' } }))
   on('ui.panes', () => ({ value: [{ id: 'mission-control', isPlaced: true }] }) as never)
   on('ui.open', () => ({ value: { isPlaced: true as const } }))
+  on('ui.toast', () => ({ value: undefined }))
   on('fs.exists', () => ({ value: false }))
   on('fs.list', () => ({ value: [] }))
-  on('process.run', () => ran('', 128))
   on('prompt.submit', (_, e) => {
     sent.push(e.text)
 
     return { text: e.text } as never
   })
-  on('http.fetch', (_, e) => {
-    asked.push({ url: e.url, token: String(e.init?.headers?.['PRIVATE-TOKEN']), redirect: String(e.init?.redirect) })
-    const mr = (iid: number, title: string, path = `g/app/-/merge_requests/${iid}`) => ({ id: iid, iid, title, web_url: `https://gitlab.example.com/${path}`, references: { full: `g/app!${iid}` }, author: { username: 'lan' }, detailed_merge_status: 'mergeable', user_notes_count: 2 })
-    const body = e.url.endsWith('/user') ? { id: 7 } : e.url.includes('reviewer_id=7') ? [mr(42, 'feat: thêm nút')] : [mr(43, 'fix'), mr(44, 'lạ', 'a b')]
+  on('process.run', (_, e) => {
+    const line = e.argv.join(' ')
+    commands.push(line)
+    if (line.includes('--show-toplevel')) return ran('/repo\n/repo/.git\n')
+    if (line.includes('--porcelain=v2')) return ran('# branch.head feat/pay\n')
+    if (line.endsWith(' remote')) return ran('origin\n')
+    if (line.endsWith('remote get-url origin')) return ran(`${site.remote}\n`)
+    if (e.argv[0] === 'ssh') return ran('user git\nhostname gitlab.example.com\nport 22\n')
+    if (e.argv[0] === 'gh') return site.gh?.() ?? ran('', 1, 'no gh')
 
-    return { value: { status, ok: status === 200, headers: {}, text: JSON.stringify(body) } } as never
+    return ran()
   })
-  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
-  await clock.advance(1100)
+  on('http.fetch', (_, e) => {
+    calls.push({ url: e.url, token: String(e.init?.headers?.['PRIVATE-TOKEN']), redirect: String(e.init?.redirect) })
+    const mr = (iid: number, title: string, more: object, path = `g/app/-/merge_requests/${iid}`) => ({ id: iid, iid, title, web_url: `https://gitlab.example.com/${path}`, author: { id: 1, username: 'lan' }, detailed_merge_status: 'mergeable', user_notes_count: 2, ...more })
+    const list = [mr(42, 'feat: thêm nút', { reviewers: [{ id: 7 }] }), mr(43, 'pay', { source_branch: 'feat/pay', author: { id: 7, username: 'toi' } }), mr(44, 'lạ', {}, 'a b')]
+
+    return { value: { status: status.code, ok: status.code === 200, headers: {}, text: JSON.stringify(e.url.endsWith('/user') ? { id: 7 } : list) } } as never
+  })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await clock.advance(4000)
   const ui = await $.ui.mount(PANE)
-  expect(asked).toEqual([])
+
+  return { calls, commands, sent, status, clock, ui, words: async () => (await ui.findAll({ type: 'Text' })).map(one => one.text).join('\n') }
+}
+
+test('GitLab of one\'s own: found from the remote, asked only when allowed and pressed', async ($, on) => {
+  const { calls, sent, status, clock, ui, words: shown } = await hosted($, on, { remote: 'git@work:g/app.git', env: { GITLAB_TOKEN: 'secret' } })
   await ui.press({ key: 'tab-workspace' })
   await ui.press({ key: 'switch-mrs' })
-  await clock.advance(1100)
-  expect(asked.length).toBe(3)
-  expect(asked[0]).toEqual({ url: 'https://gitlab.example.com/api/v4/user', token: 'secret', redirect: 'manual' })
-  expect((await ui.findAll({ type: 'Link' })).map(one => one.props.href)).toEqual(['https://gitlab.example.com/g/app/-/merge_requests/42', 'https://gitlab.example.com/g/app/-/merge_requests/43'])
-  expect(await ui.find({ type: 'Text', text: /ready · g\/app · @lan · 2 comment/ })).toBeDefined()
-  await ui.press({ key: 'mr-review-42' })
-  expect(sent).toEqual(['Review this GitLab merge request: https://gitlab.example.com/g/app/-/merge_requests/42'])
-  // A failed read says so and keeps the list.
-  status = 401
+  expect(await shown()).toMatch(/gitlab\.example\.com · /)
+  expect(await ui.find({ key: 'mrs-refresh' })).toBeUndefined()
+  await ui.press({ key: 'trust-host' })
+  // Neither the leave nor ten minutes with the list on screen asks the site anything.
+  await clock.advance(QUIET_MS)
+  expect(calls).toEqual([])
+  expect(await shown()).toMatch(/không tự gọi gitlab\.example\.com/)
+
   await ui.press({ key: 'mrs-refresh' })
-  expect(await ui.find({ type: 'Text', text: /GitLab trả về 401 cho \/user/ })).toBeDefined()
+  expect(calls).toEqual([
+    { url: 'https://gitlab.example.com/api/v4/user', token: 'secret', redirect: 'manual' },
+    { url: 'https://gitlab.example.com/api/v4/projects/g%2Fapp/merge_requests?state=opened&order_by=updated_at&per_page=50', token: 'secret', redirect: 'manual' },
+  ])
+  expect(await shown()).toMatch(/Nhánh này[\s\S]*pay[\s\S]*Chờ bạn review[\s\S]*thêm nút[\s\S]*Đang mở khác[\s\S]*lạ/)
+  expect((await ui.findAll({ type: 'Link' })).map(one => one.props.href)).toEqual(['https://gitlab.example.com/g/app/-/merge_requests/43', 'https://gitlab.example.com/g/app/-/merge_requests/42'])
+  await ui.press({ key: 'request-42' })
+  expect(sent).toEqual(['Review this GitLab merge request: https://gitlab.example.com/g/app/-/merge_requests/42'])
+
+  // Pressed again at once it does not ask again; ten minutes later still not by itself.
+  await ui.press({ key: 'mrs-refresh' })
+  await clock.advance(QUIET_MS)
+  expect(calls.length).toBe(2)
+  // A failed read says so and keeps the list.
+  status.code = 401
+  await ui.press({ key: 'mrs-refresh' })
+  expect(calls.length).toBe(4)
+  expect(await shown()).toMatch(/GitLab trả về 401 cho \/user/)
   expect((await ui.findAll({ type: 'Link' })).length).toBe(2)
+  await ui.unmount()
+})
+
+test('GitHub is asked through gh, which has its own token, and only when pressed', async ($, on) => {
+  const node = { number: 12, title: 'Add a button', url: 'https://github.com/o/app/pull/12', isDraft: false, mergeable: 'MERGEABLE', reviewDecision: null, headRefName: 'x', author: { login: 'lan' }, comments: { totalCount: 1 }, reviewRequests: { nodes: [{ requestedReviewer: null }, { requestedReviewer: { login: 'me' } }] }, commits: { nodes: [{ commit: { statusCheckRollup: { state: 'FAILURE' } } }] } }
+  const { calls, commands, clock, ui, words: shown } = await hosted($, on, {
+    remote: 'https://user:pass@github.com/o/app.git',
+    env: { GITLAB_TOKEN: 'secret' },
+    gh: () => ran(JSON.stringify({ data: { viewer: { login: 'me' }, repository: { pullRequests: { nodes: [node] } } } })),
+  })
+  const asked = () => commands.filter(one => one.startsWith('gh ')).length
+  await ui.press({ key: 'tab-workspace' })
+  await ui.press({ key: 'switch-mrs' })
+  await clock.advance(QUIET_MS)
+  expect(asked()).toBe(0)
+  await ui.press({ key: 'mrs-refresh' })
+  expect(asked()).toBe(1)
+  expect(calls).toEqual([])
+  expect(await shown()).toMatch(/Chờ bạn review[\s\S]*#12[\s\S]*Add a button[\s\S]*ci failed/)
+  expect(await shown()).not.toMatch(/pass/)
   await ui.unmount()
 })
