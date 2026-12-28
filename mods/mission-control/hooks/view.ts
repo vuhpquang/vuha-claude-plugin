@@ -5,6 +5,7 @@ import { alertsOf } from './agents'
 import type { Alert, Limits } from './agents'
 import { heightOf } from './atlas'
 import { addPrompt, columnsOf, startPrompt } from './backlog'
+import { isPlainName } from './changes'
 import type { DiffRow } from './diff'
 import { elapsed, flow, flowList, ICON, sequence, sequenceList, timeline, TONE } from './diagrams'
 import { bar, clip, clipSegs, day, duration, flat, hour, line, moment, moving, pad, seg, segsWidth, tokens, width, wrap } from './format'
@@ -837,7 +838,7 @@ const agentsTab = (model: Model, columns: number): Row[] => {
             model.view.open,
             'agent',
             item => [seg([ran(item.id) > 0 ? `${ran(item.id)} lần` : '', item.model ?? ''].filter(Boolean).join(' · '), 'dim')],
-            item => [...infoRows(item, columns), [{ segs: [seg('    ')] }, button('▶ Run', { kind: 'send', text: `Use the ${item.id} subagent for the current task.` }, `run-${item.key}`)]],
+            item => [...infoRows(item, columns), [{ segs: [seg('    ')] }, button('▶ Run', { kind: isPlainName(item.id) ? 'send' : 'fill', text: `Use the ${isPlainName(item.id) ? item.id : JSON.stringify(item.id)} subagent for the current task.` }, `run-${item.key}`)]],
             item => ran(item.id) > 0,
           ),
     ),

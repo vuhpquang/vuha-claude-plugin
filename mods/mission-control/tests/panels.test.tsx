@@ -52,6 +52,7 @@ test('press the branch, narrow, pick; open a changed file; run an agent', async 
   const sent: string[] = []
   const toasts: string[] = []
   let branch = 'main'
+  let isFiltered = false
   const clock = mock.clock(on)
   mock.store(on)
   mock.env(on, { HOME: '/u' })
@@ -87,7 +88,7 @@ test('press the branch, narrow, pick; open a changed file; run an agent', async 
     const line = e.argv.join(' ')
     asked.push(line)
     if (line.includes('--show-toplevel')) return ran('/repo\n/repo/.git\n')
-    if (line.includes('config --list')) return ran('')
+    if (line.includes('config --list')) return ran(isFiltered ? 'local\0filter.x.clean\0' : '')
     if (line.includes('--porcelain=v2')) return ran(`# branch.head ${branch}\n# branch.ab +0 -2\n1 .M N... 1 1 1 a b src/a.ts\n`)
     if (line.includes('--porcelain=v1')) return ran(' M src/a.ts\0?? new.ts\0')
     if (line.includes('--numstat')) return ran('1\t1\tsrc/a.ts\0')
@@ -133,13 +134,20 @@ test('press the branch, narrow, pick; open a changed file; run an agent', async 
   await ui.press({ key: 'head-diff' })
   expect(await has(/2 file · \+3 -1/)).toBe(true)
   await ui.press({ key: 'change-src/a.ts' })
+  expect(asked.at(-1)).toContain('--ignore-submodules=all')
   expect((await ui.find({ type: 'Code' }))?.props).toMatchObject({ format: 'diff', path: 'src/a.ts', source: '@@ -1,1 +1,1 @@\n-cũ đây\n+mới đây' })
   await ui.press({ key: 'diff-mode' })
   expect(await ui.find({ type: 'Code' })).toBeUndefined()
   expect(await has(/mới/)).toBe(true)
   await ui.press({ key: 'review-changes' })
-  expect(sent.at(-1)).toContain('the uncommitted changes in src/a.ts')
+  expect(sent.at(-1)).toContain('the uncommitted changes in the file "src/a.ts"')
   await ui.press({ key: 'commit-push' })
   expect(sent.at(-1)).toContain('Commit')
+  // The repository names a filter after the list was read: no diff is asked for.
+  isFiltered = true
+  const before = asked.length
+  await ui.press({ key: 'change-new.ts' })
+  expect(asked.slice(before).some(one => one.includes(' diff '))).toBe(false)
+  expect(await has(/tự khai báo filter/)).toBe(true)
   await ui.unmount()
 })

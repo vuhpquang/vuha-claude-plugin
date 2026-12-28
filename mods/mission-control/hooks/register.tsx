@@ -299,14 +299,30 @@ const freshLines = async ($: EngineInterface, path: string) => {
   return countLines(await $.fs.read(path).catch(() => ''))
 }
 
+// Asked before every git command that compares contents: those run the filters a repository names.
+const isUnsafe = async ($: EngineInterface, root: string) => {
+  const keys = await $.process.run([...gitIn(root), ...CONFIG_KEYS], { timeoutMs: 5000, env: GIT_ENV }).catch(() => null)
+
+  return bringsPrograms(keys?.exitCode, keys?.stdout ?? '')
+}
+
+const refuseChanges = async ($: EngineInterface, root: string) => {
+  diff = { path: '', rows: [] }
+  await update($, changes, () => ({ ...NO_CHANGES, root, note: 'Repo này tự khai báo filter trong .git/config, nên mod không chạy git diff ở đây.' }))
+}
+
 const readDiff = async ($: EngineInterface) => {
   const { file: path } = { ...EMPTY_VIEW, ...(await read($, view)) }
   const { root, files: list } = await read($, changes)
   const file = list.find(one => one.path === path)
   if (file === undefined) {
     diff = { path: '', rows: [] }
+  } else if (await isUnsafe($, root)) {
+    await refuseChanges($, root)
+
+    return
   } else {
-    const how = ['--no-color', '--no-ext-diff', '--no-textconv']
+    const how = ['--no-color', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all']
     const what = isUntracked(file.status) ? ['--no-index', ...how, '--', '/dev/null', path] : [...how, 'HEAD', '--', path]
     const found = await $.process.run([...gitIn(root), '--literal-pathspecs', 'diff', ...what], { timeoutMs: 10000, env: GIT_ENV }).catch(() => null)
     diff = { path, rows: parseDiff((found?.stdout ?? '').slice(0, 1024 * 1024)) }
@@ -319,9 +335,8 @@ const readChanges = async ($: EngineInterface) => {
   if (home === undefined || home.branch === '') return
   const { root } = home
   const git = [...gitIn(root), '--literal-pathspecs']
-  const keys = await $.process.run([...git, ...CONFIG_KEYS], { timeoutMs: 5000, env: GIT_ENV }).catch(() => null)
-  if (bringsPrograms(keys?.exitCode, keys?.stdout ?? '')) {
-    await update($, changes, () => ({ ...NO_CHANGES, root, note: 'Repo này tự khai báo filter trong .git/config, nên mod không chạy git diff ở đây.' }))
+  if (await isUnsafe($, root)) {
+    await refuseChanges($, root)
 
     return
   }

@@ -50,4 +50,10 @@ export const LETTER_TONE: Record<string, Tone> = { M: 'warn', A: 'ok', U: 'ok', 
 
 export const countLines = (text: string) => (text === '' ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0))
 
-export const fillTarget = (prompt: string, file: string) => prompt.replaceAll('{target}', file === '' ? 'the uncommitted changes' : `the uncommitted changes in ${file}`)
+// The path goes in as a quoted string, its line breaks escaped: a name is data, not words to Claude.
+export const fillTarget = (prompt: string, file: string) => prompt.replaceAll('{target}', () => (file === '' ? 'the uncommitted changes' : `the uncommitted changes in the file ${JSON.stringify(file)}`))
+
+// A repository names its own files and agents. One that could read as a sentence
+// is put in the prompt box for the person to see; only a plain one is sent at once.
+export const isPlainPath = (path: string) => /^[\p{L}\p{M}\p{N}_./@+()[\]~#,=$-]{0,300}$/u.test(path)
+export const isPlainName = (name: string) => name.length <= 120 && /^[\w.-]+(?::[\w.-]+)*$/.test(name)

@@ -2,7 +2,7 @@
 import type { FileChange, Repo, View } from '../types'
 import { filterRefs, newBranch } from './branches'
 import type { Choice } from './branches'
-import { fillTarget, letterOf, LETTER_TONE } from './changes'
+import { fillTarget, isPlainPath, letterOf, LETTER_TONE } from './changes'
 import { pagesOf, sourceOf, splitRows } from './diff'
 import { ago, line, seg, segsWidth, wrap } from './format'
 import type { Seg } from './format'
@@ -137,7 +137,7 @@ export const changesRows = (model: Model, columns: number): Row[] => {
   // An open file past the cut stays in the list.
   const shown = files.filter((one, at) => at < MAX_FILES || one === open)
   const buttons: Item[] = [
-    ...(files.length > 0 ? [button(open === undefined ? 'Review' : 'Review file này', { kind: 'send', text: fillTarget(prompts.review, open?.path ?? '') }, 'review-changes')] : []),
+    ...(files.length > 0 ? [button(open === undefined ? 'Review' : 'Review file này', { kind: isPlainPath(open?.path ?? '') ? 'send' : 'fill', text: fillTarget(prompts.review, open?.path ?? '') }, 'review-changes')] : []),
     ...(files.length > 0 ? [button('↑ Commit + push', { kind: 'send', text: prompts.commit }, 'commit-push')] : []),
     ...(files.length === 0 && ahead > 0 ? [button(`↑ Push ${ahead} commit`, { kind: 'send', text: "Push the current branch's commits to its upstream, then report the result." }, 'commit-push')] : []),
     ...(open === undefined ? [] : [button(view.isSplit ? 'Unified' : 'Side by side', { kind: 'view', patch: { isSplit: !view.isSplit, page: 0 } }, 'diff-mode')]),

@@ -1,6 +1,6 @@
 {
   "name": "mission-control",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "A pane that shows what the session is doing: model, effort and context window, plan and backlog, uncommitted changes and branches, skills and their steps, workflow phases, agents, alerts, repos, chat, rules and hooks",
   "author": {
     "name": "vu.ha"
