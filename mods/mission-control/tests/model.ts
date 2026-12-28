@@ -10,6 +10,8 @@ import { newRepo } from '../hooks/workspace'
 const LONG = 'một cái tên rất dài để thử cắt chữ 日本語 🚀 và còn dài nữa cho chắc ăn vượt quá mọi độ rộng của pane'
 const AT = 1_000_000
 
+const mergeRequest = (id: number, title: string) => ({ id, iid: 40 + id, title, url: `https://gitlab.example.com/g/app/-/merge_requests/${40 + id}`, project: `group/${title}`, author: title, status: 'ci_must_pass', isDraft: false, hasConflicts: false, notes: 3 })
+
 export const full = (): Model => {
   const journal = Array.from({ length: 14 }, (_, index) =>
     JSON.stringify({ type: 'started', agentId: `w${index}`, label: index === 3 ? LONG : `finder ${index}`, phase: index < 3 ? 'Scan' : 'Verify each finding' }),
@@ -49,6 +51,7 @@ export const full = (): Model => {
     changes: { root: '/repo/home', note: '', diffs: 1, files: [{ path: `src/${LONG}/a.ts`, status: ' M', added: 3, removed: 1 }, { path: 'new.ts', status: '??', added: 900, removed: 0 }] },
     diff: { path: 'new.ts', rows: parseDiff(`@@ -1,2 +1,2 @@ ${LONG}\n const a = 1\n-const b = '${LONG}'\n+const b = '${LONG}!'`) },
     branches: { root: '/repo/home', busy: '', error: LONG, list: [{ name: 'main', remote: null, at: AT }, { name: LONG, remote: null, at: AT - 86_400_000 }, { name: 'feat/x', remote: 'origin/feat/x', at: 0 }] },
+    mrs: { at: AT, isLoading: true, error: LONG, mine: [mergeRequest(1, LONG)], toReview: [mergeRequest(1, 'fix'), mergeRequest(2, LONG)] },
     files: [{ path: `/repo/home/${LONG}`, root: '/repo/home', isEdit: true, at: AT }],
     plan: { goal: LONG, steps: [{ title: LONG, status: 'done', note: LONG }, { title: 'Hai', status: 'in_progress' }, ...Array.from({ length: 8 }, (_, index) => ({ title: `Bước ${index} ${LONG}`, status: 'pending' as const }))] },
     backlog: {

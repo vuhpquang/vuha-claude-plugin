@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderChildren, RenderElement } from 'claude-code'
 
-import type { Branches, CatalogEntry, Changes, Message, OtherSession, Repo, Rule, Run, RunKind, Tab, Task } from '../types'
+import type { Branches, CatalogEntry, Changes, MergeRequests, Message, OtherSession, Repo, Rule, Run, RunKind, Tab, Task, View } from '../types'
 import { addAgent, callEnded, callStarted, callText, endAgent, errorKeyOf, MAIN, newAgent, openCalls, patchAgent } from './agents'
 import { changedPaths, lightsOf, named, parseTree, plotsOf, TREE } from './atlas'
 import type { AtlasFile, Plot } from './atlas'
@@ -14,7 +14,9 @@ import { parseDiff } from './diff'
 import type { DiffRow } from './diff'
 import { clip, fitting, flat, scopeOf, segsWidth } from './format'
 import type { Seg, Tone } from './format'
-import { backPatch, branchPatch, changesPatch, filterKey, isShowing } from './git-view'
+import { backPatch, bandHead, changesPatch, filterKey, isShowing, openBranches } from './git-view'
+import { toMergeRequest } from './gitlab'
+import type { GitlabMr } from './gitlab'
 import { moves } from './motion'
 import { firstPrompt, HEAD_BYTES, idOf } from './resume'
 import { configuredHooks, EMPTY_SESSION, EMPTY_VIEW, hooksOf, isReview, promptText, rulePlaces, shortPath } from './observe'
@@ -50,6 +52,8 @@ const NO_BRANCHES: Branches = { root: '', list: [], busy: '', error: '' }
 
 const changes = atom({ plugin: 'mission-control', key: 'changes' } as const, NO_CHANGES)
 const branches = atom({ plugin: 'mission-control', key: 'branches' } as const, NO_BRANCHES)
+const NO_MRS: MergeRequests = { mine: [], toReview: [], at: 0, isLoading: false, error: '' }
+const mrs = atom({ plugin: 'mission-control', key: 'mrs' } as const, NO_MRS)
 const files = atom({ plugin: 'mission-control', key: 'files' } as const, [])
 const chat = atom({ plugin: 'mission-control', key: 'chat' } as const, [])
 const plan = atom({ plugin: 'mission-control', key: 'plan' } as const, { goal: null, steps: [] })
@@ -108,7 +112,7 @@ const quietly = async (work: () => Promise<unknown>) => {
 }
 
 // Set from the options as the module registers.
-const config = { showBand: true, motion: true, reviewLines: 300, contextPercent: 80, prompts: { review: '', commit: '' }, limits: { stalledMs: 120000, stalledShellMs: 600000, retryCount: 3 } }
+const config = { showBand: true, motion: true, reviewLines: 300, contextPercent: 80, gitlabApiUrl: '', prompts: { review: '', commit: '' }, limits: { stalledMs: 120000, stalledShellMs: 600000, retryCount: 3 } }
 
 // Bookkeeping a reload may lose: the state above is what is drawn.
 const calls = new Map<string, { agentId: string; tool: string }>()
@@ -133,6 +137,7 @@ let isTicking = false
 // The open file's diff, read once: too much to pass through the state at each drawing.
 let diff: { path: string; rows: DiffRow[] } = { path: '', rows: [] }
 let isChangesStale = true
+let mrsAt = -Infinity
 let beatAt = 0
 let gitAt = 0
 
@@ -157,6 +162,7 @@ const model = async ($: EngineInterface): Promise<Model> => ({
   changes: await read($, changes),
   diff,
   branches: await read($, branches),
+  mrs: await read($, mrs),
   files: await read($, files),
   chat: await read($, chat),
   plan: await read($, plan),
@@ -391,7 +397,15 @@ const switchTo = async ($: EngineInterface, choice: Choice) => {
     $.ui.toast(choice.isNew ? `Đã tạo và chuyển sang ${choice.name}` : `Đã chuyển sang ${choice.name}`)
   }
   const shown = { ...EMPTY_VIEW, ...(await read($, view)) }
-  await act($, { kind: 'view', patch: { ...backPatch(shown), ...(isInline && shown.back !== null ? { isExpanded: shown.back.isExpanded } : {}) } })
+  const { back } = shown
+  if (back?.isClosed === true) {
+    // Opened for this alone, the pane goes, and the keys go back to the prompt.
+    await $.ui.close({ id: PANE })
+    await update($, view, one => ({ ...one, ...backPatch(shown), isExpanded: back.isExpanded, filter: '', visits: one.visits + 1 }))
+
+    return
+  }
+  await act($, { kind: 'view', patch: { ...backPatch(shown), ...(isInline && back !== null ? { isExpanded: back.isExpanded } : {}) } })
 }
 
 // Enter in the field that narrows the list.
@@ -402,8 +416,53 @@ const pick = async ($: EngineInterface, value: string) => {
 
 const remoteGit = async ($: EngineInterface, verb: 'fetch' | 'pull') => {
   const isDone = await runGit($, verb, verb === 'pull' ? ['pull', '--ff-only'] : ['fetch', '--prune'], 120000)
+  const { error } = await read($, branches)
   if (isDone) $.ui.toast(verb === 'pull' ? 'Đã pull.' : 'Đã fetch.')
+  // The list says it in place; away from it nothing else would.
+  else if (error !== '' && !(isShowing({ ...EMPTY_VIEW, ...(await read($, view)) }, 'branches') && (await isShown($)))) $.ui.toast(`${verb} lỗi: ${error}`, { timeoutMs: 8000 })
   await readBranches($)
+
+  return isDone ? '' : error
+}
+
+// ------------------------------------------------------------- merge requests
+
+const MRS_MS = 5 * 60 * 1000
+
+const fetchMrs = async ($: EngineInterface) => {
+  const api = (config.gitlabApiUrl || (await $.env.get('GITLAB_API_URL')) || '').replace(/\/+$/, '')
+  const token = (await $.env.get('GITLAB_PERSONAL_ACCESS_TOKEN')) || (await $.env.get('GITLAB_TOKEN')) || ''
+  if (!/^https?:\/\//.test(api) || token === '') {
+    throw new Error(`Chưa có ${token === '' ? 'token: đặt biến môi trường GITLAB_PERSONAL_ACCESS_TOKEN' : 'địa chỉ GitLab: đặt GitLab API URL trong /config hoặc biến môi trường GITLAB_API_URL'}.`)
+  }
+  // A redirect would carry the token to wherever it points.
+  const get = async (path: string): Promise<unknown> => {
+    const found = await $.http.fetch(`${api}${path}`, { headers: { 'PRIVATE-TOKEN': token }, timeoutMs: 15000, redirect: 'manual' })
+    if (!found.ok) throw new Error(`GitLab trả về ${found.status} cho ${path.split('?')[0] ?? path}.`)
+
+    return JSON.parse(found.text)
+  }
+  const me = (await get('/user')) as { id: number }
+  const [mine, toReview] = await Promise.all([
+    get('/merge_requests?scope=created_by_me&state=opened&per_page=30'),
+    get(`/merge_requests?scope=all&state=opened&reviewer_id=${Number(me.id)}&per_page=30`),
+  ])
+
+  return { mine: (mine as GitlabMr[]).map(toMergeRequest), toReview: (toReview as GitlabMr[]).map(toMergeRequest) }
+}
+
+const readMrs = async ($: EngineInterface) => {
+  if ((await read($, mrs)).isLoading) return
+  mrsAt = await $.clock.now()
+  await update($, mrs, one => ({ ...one, isLoading: true }))
+  try {
+    const found = await fetchMrs($)
+    const at = await $.clock.now()
+    await update($, mrs, () => ({ ...found, at, isLoading: false, error: '' }))
+  } catch (reason) {
+    const error = reason instanceof Error ? reason.message : String(reason)
+    await update($, mrs, one => ({ ...one, isLoading: false, error }))
+  }
 }
 
 // ------------------------------------------------------------- workflows
@@ -587,6 +646,8 @@ const tick = async ($: EngineInterface) => {
       isChangesStale = false
       await quietly(() => readChanges($))
     }
+    // Not waited for: a server out of reach must not hold up the rest.
+    if (at - mrsAt >= MRS_MS && isShowing(before.view, 'mrs') && (await isShown($))) void quietly(() => readMrs($))
     if (isBacklogStale) {
       isBacklogStale = false
       await quietly(() => readBacklog($))
@@ -833,6 +894,8 @@ const act = async ($: EngineInterface, action: Action) => {
     await switchTo($, action.choice)
   } else if (action.kind === 'git') {
     await remoteGit($, action.verb)
+  } else if (action.kind === 'mrs') {
+    await readMrs($)
   } else if (action.kind === 'send') {
     await $.prompt.submit({ text: action.text, asUser: true })
   } else if (action.kind === 'fill') {
@@ -854,9 +917,23 @@ const openPane = async ($: EngineInterface) => {
   return $.ui.open({ id: PANE, title: 'Mission Control', focus: true, rows: rowsFor((await read($, view)).isExpanded) })
 }
 
-// `/mc changes`, `/mc branches` or a tab's name: where to open the pane.
-const placeOf = (word: string, state: Model) =>
-  word === 'changes' ? changesPatch : word === 'branches' || word === 'branch' ? (isShowing(state.view, 'branches') ? {} : branchPatch(state)) : TABS.some(one => one.id === word) ? { tab: word as Tab } : null
+// `/mc changes`, `/mc branches`, `/mc mr` or a tab's name: where to open the pane.
+const placeOf = (word: string, shown: View, isClosed: boolean): Partial<View> | null => {
+  if (word === 'changes') return changesPatch
+  if (word === 'branches' || word === 'branch') return openBranches(shown, isClosed)
+  if (word === 'mr' || word === 'mrs') return { tab: 'workspace', workspace: 'mrs' }
+
+  return TABS.some(one => one.id === word) ? { tab: word as Tab } : null
+}
+
+// The view goes first, so the pane never opens on another.
+const openAt = async ($: EngineInterface, patch: Partial<View>) => {
+  await act($, { kind: 'view', patch: { ...patch, isExpanded: true } })
+
+  return openPane($)
+}
+
+const openBranchList = async ($: EngineInterface) => openAt($, openBranches({ ...EMPTY_VIEW, ...(await read($, view)) }, !(await isShown($))))
 
 // A session takes an MCP tool's result as words alone; any other shape reaches
 // the model as an error.
@@ -867,6 +944,7 @@ export const register: Register = (on, options) => {
   config.motion = options.motion !== false
   config.reviewLines = numberOr(options.reviewLines, 300)
   config.contextPercent = numberOr(options.contextPercent, 80)
+  config.gitlabApiUrl = String(options.gitlabApiUrl ?? '').trim()
   config.prompts = { review: String(options.reviewPrompt ?? '').trim() || REVIEW_PROMPT, commit: String(options.commitPrompt ?? '').trim() || COMMIT_PROMPT }
   config.limits = {
     stalledMs: numberOr(options.stalledSeconds, 120) * 1000,
@@ -878,7 +956,8 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     const started = await next(e)
-    await $.command.register({ name: 'mc', description: 'Mission Control: show or hide the pane, open it at a tab, or pin a repo', argumentHint: '[changes|branches|<tab>|add <path>|remove <path>]' })
+    await $.command.register({ name: 'mc', description: 'Mission Control: show or hide the pane, open it at a tab, or pin a repo', argumentHint: '[changes|branches|mr|<tab>|add <path>|remove <path>]' })
+    await quietly(() => $.command.register({ name: 'pull', description: 'git pull --ff-only on the current branch' }))
     await $.tool.register({ name: TOOL_NAME, description: TOOL_DESCRIPTION, inputSchema: INPUT_SCHEMA, isDeferred: false, isConcurrencySafe: true })
     await $.tool.register({ name: PLAN_TOOL_NAME, description: PLAN_TOOL_DESCRIPTION, inputSchema: PLAN_INPUT_SCHEMA, isDeferred: false })
     await quietly(async () => {
@@ -886,7 +965,8 @@ export const register: Register = (on, options) => {
       const isFirst = (await read($, session)).id === ''
       if (options.openOnStart !== false && isFirst && e.isInteractive) await $.ui.open({ id: PANE, title: 'Mission Control', rows: MINI_ROWS })
     })
-    // A git command cut short by a reload is not running any more.
+    // What a reload cut short is not running any more.
+    await quietly(() => update($, mrs, one => ({ ...one, isLoading: false })))
     await quietly(() => update($, branches, (one): Branches => ({ ...one, busy: '' })))
     await load($)
     $.clock.every(1000, () => void quietly(() => tick($)))
@@ -1151,10 +1231,9 @@ export const register: Register = (on, options) => {
       return { text: `Đã ghim ${root.split('/').at(-1) ?? root}.` }
     }
     if (verb !== '') {
-      const patch = rest.length > 0 ? null : placeOf(verb, await model($))
-      if (patch === null) return { text: 'Usage: /mc, /mc changes, /mc branches, /mc <tab>, /mc add <path>, /mc remove <path>' }
-      const placed = await openPane($)
-      await act($, { kind: 'view', patch: { ...patch, ...(isInline ? { isExpanded: true } : {}) } })
+      const patch = rest.length > 0 ? null : placeOf(verb, { ...EMPTY_VIEW, ...(await read($, view)) }, !(await isShown($)))
+      if (patch === null) return { text: 'Usage: /mc, /mc changes, /mc branches, /mc mr, /mc <tab>, /mc add <path>, /mc remove <path>' }
+      const placed = await openAt($, patch)
 
       return { text: placed.isPlaced ? 'Mission Control open.' : `Pane chưa hiện được: ${placed.reason}` }
     }
@@ -1166,6 +1245,12 @@ export const register: Register = (on, options) => {
     const opened = await openPane($)
 
     return { text: opened.isPlaced ? 'Mission Control open. Phím O P W H S F A R (hoặc 1-8) đổi tab, Esc về ô nhập.' : `Pane chưa hiện được: ${opened.reason}` }
+  })
+
+  on('command.run', { command: 'pull' }, async $ => {
+    const error = await remoteGit($, 'pull')
+
+    return { text: error === '' ? 'Đã pull.' : `Pull lỗi: ${error}` }
   })
 
   // A Button's own `hotkey` would draw its digit a second time.
@@ -1186,20 +1271,27 @@ export const register: Register = (on, options) => {
     if (!config.showBand || e.props.hasSurvey || (await isShown($))) return below
     const state = await model($)
     const isFull = contextAlert(state) !== null
-    const segs = bandLine(state, Math.max(20, (e.props.bodyColumns ?? 80) - (isFull ? 16 : 6)))
-    if (segs === null) return below
+    const columns = (e.props.bodyColumns ?? 80) - 2
+    const head = bandHead(state, columns)
+    const taken = [head?.branch ?? [], head?.sync ?? []].reduce((sum, one) => sum + (one.length === 0 ? 0 : segsWidth(one) + 1), 0)
+    const segs = bandLine(state, Math.max(20, columns - taken - (isFull ? 14 : 4)))
+    if (segs === null && head === null) return below
     const elements = $.ui.resolve(e)
     const { Box, Button, Text } = elements
     // The mobile apps draw no Client.
     const Client = 'Client' in elements ? elements.Client : null
-    const isMoving = Client !== null && config.motion && isLive(state) && segs.some(moves)
+    const isMoving = Client !== null && config.motion && isLive(state) && (segs ?? []).some(moves)
+
+    const paint = (list: readonly Seg[]): RenderChildren => list.map(one => <Text {...paintOf(one)} dimColor={one.tone === 'dim'} bold={one.isBold ?? false}>{one.text}</Text>)
 
     return (
       <Box flexDirection="column">
         <Box paddingX={1} gap={1}>
-          {isMoving && Client !== null
+          {head === null ? null : <Button key="band-branch" plain onPress={() => openBranchList($)}>{paint(head.branch)}</Button>}
+          {head === null || head.sync.length === 0 ? null : <Button key="band-pull" plain onPress={() => act($, { kind: 'git', verb: 'pull' })}>{paint(head.sync)}</Button>}
+          {segs === null ? null : isMoving && Client !== null
             ? <Client key="band" module="./moving.tsx" height={1} props={{ segs: segs.map(one => ({ ...one, paint: paintOf(one) })), lit: LIT }} />
-            : <Text wrap="truncate-end">{segs.map(one => <Text {...paintOf(one)} dimColor={one.tone === 'dim'} bold={one.isBold ?? false}>{one.text}</Text>)}</Text>}
+            : <Text wrap="truncate-end">{paint(segs)}</Text>}
           {isFull ? <Button key="band-compact" plain onPress={() => act($, { kind: 'fill', text: '/compact ' })}><Text color="warning">/compact</Text></Button> : null}
           <Button key="band-open" plain onPress={() => openPane($)}><Text dimColor>/mc</Text></Button>
         </Box>
@@ -1214,6 +1306,7 @@ export const register: Register = (on, options) => {
     const Client = 'Client' in elements ? elements.Client : null
     const Code = 'Code' in elements ? elements.Code : null
     const Input = 'Input' in elements ? elements.Input : null
+    const Link = 'Link' in elements ? elements.Link : null
     const columns = e.props.bodyColumns
     const state = await model($)
     isInline = e.props.placement === 'inline'
@@ -1269,6 +1362,7 @@ export const register: Register = (on, options) => {
               />
             )
           }
+          if (item.link !== undefined && Link !== null) return <Box flexShrink={0}><Link href={item.link}>{paint(item.segs)}</Link></Box>
           if (action === undefined) return pieces(item.segs, `${part}-${y}-${x}`)
           const key = item.key ?? ''
           // A button holds no moving part: the mark at its start stands before it.

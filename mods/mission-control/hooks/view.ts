@@ -1,5 +1,5 @@
 import type {
-  Agent, Backlog, Branches, CatalogEntry, Changes, HookEvent, Message, OtherSession, PastSession, Plan, PlanStep, RecentFile, Repo, Rule, Run, Session, Skill, Tab, Task, Usage, View, Workflow,
+  Agent, Backlog, Branches, CatalogEntry, Changes, HookEvent, MergeRequests, Message, OtherSession, PastSession, Plan, PlanStep, RecentFile, Repo, Rule, Run, Session, Skill, Tab, Task, Usage, View, Workflow,
 } from '../types'
 import { alertsOf } from './agents'
 import type { Alert, Limits } from './agents'
@@ -11,8 +11,9 @@ import { elapsed, flow, flowList, ICON, sequence, sequenceList, timeline, TONE }
 import { bar, clip, clipSegs, day, duration, flat, hour, line, moment, moving, pad, seg, segsWidth, tokens, width, wrap } from './format'
 import type { Seg, Tone } from './format'
 import { branchPatch, branchRows, branchSegs, changesPatch, changesRows, isShowing } from './git-view'
+import { mrRows } from './mr-view'
 import { progress } from './plan'
-import { blank, button, chip, note, press, section, shortPath, switcher, text, WIDE, withButton } from './rows'
+import { blank, button, chip, flow as flowItems, note, press, section, shortPath, switcher, text, WIDE, withButton } from './rows'
 import type { Item, Row } from './rows'
 import { summarize } from './runs'
 import { countOf, hasReports, pipeline, stepOf } from './skills'
@@ -35,6 +36,7 @@ export type Model = {
   /** The open file's diff; its path is '' until one is read. */
   diff: { path: string; rows: readonly DiffRow[] }
   branches: Branches
+  mrs: MergeRequests
   files: readonly RecentFile[]
   chat: readonly Message[]
   plan: Plan
@@ -455,12 +457,12 @@ const messageLine = (one: Message, columns: number, right: Seg[] = []) =>
 const workspace = (model: Model, columns: number): Row[] => {
   const { workspace: shown } = model.view
   const count = model.repos.find(one => one.isHome)?.files ?? 0
-  const options = [['repos', 'Repos'], ['changes', count > 0 ? `Changes ${count}` : 'Changes'], ['branches', 'Branches']] as const
+  const options = [['repos', 'Repos'], ['changes', count > 0 ? `Changes ${count}` : 'Changes'], ['branches', 'Branches'], ['mrs', model.mrs.toReview.length > 0 ? `MR ${model.mrs.toReview.length}` : 'MR']] as const
 
   return [
-    switcher(options, shown, id => (id === 'branches' ? { workspace: id, back: null } : { workspace: id })),
+    ...flowItems(switcher(options, shown, id => (id === 'branches' ? { workspace: id, back: null } : { workspace: id })), columns),
     blank,
-    ...(shown === 'changes' ? changesRows : shown === 'branches' ? branchRows : reposRows)(model, columns),
+    ...{ repos: reposRows, changes: changesRows, branches: branchRows, mrs: mrRows }[shown](model, columns),
   ]
 }
 

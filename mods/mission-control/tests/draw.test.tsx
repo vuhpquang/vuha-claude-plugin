@@ -21,7 +21,7 @@ for (const { id } of TABS) {
     for (const [placement, columns] of [['dock', 85], ['dock', 28], ['inline', 72]] as const) {
       for (const diagram of id === 'workflow' || id === 'workspace' ? (['timeline', 'flow', 'sequence'] as const) : (['timeline'] as const)) {
         const base = full()
-        const workspace = ({ timeline: 'repos', flow: 'changes', sequence: 'branches' } as const)[diagram]
+        const workspace = ({ timeline: 'repos', flow: 'changes', sequence: columns > 80 ? 'branches' : 'mrs' } as const)[diagram]
         state.view = { ...base.view, tab: id, diagram, workspace, file: 'new.ts', isExpanded: true }
         const ui = await $.ui.mount(pane(columns, placement))
         if ((await ui.find({ key: `tab-${id}` })) === undefined) throw new Error(`nothing drawn: ${placement} ${columns} ${diagram}`)

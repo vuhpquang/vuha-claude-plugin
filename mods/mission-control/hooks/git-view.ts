@@ -4,9 +4,9 @@ import { filterRefs, newBranch } from './branches'
 import type { Choice } from './branches'
 import { fillTarget, isPlainPath, letterOf, LETTER_TONE } from './changes'
 import { pagesOf, sourceOf, splitRows } from './diff'
-import { ago, line, seg, segsWidth, wrap } from './format'
+import { ago, clip, line, seg, segsWidth, wrap } from './format'
 import type { Seg } from './format'
-import { blank, button, note, press, section, shortPath, text } from './rows'
+import { blank, button, flow, note, press, section, shortPath, text, WIDE } from './rows'
 import type { Item, Row } from './rows'
 import type { Model } from './view'
 
@@ -20,17 +20,36 @@ const homeOf = (model: Model) => model.repos.find(one => one.isHome)
 
 export const isShowing = (view: View, what: View['workspace']) => view.tab === 'workspace' && view.workspace === what
 
+// `isClosed`: the pane was opened for the list alone, and closes with it.
+export const openBranches = (view: View, isClosed = false): Partial<View> => ({
+  tab: 'workspace',
+  workspace: 'branches',
+  back: isShowing(view, 'branches') && view.back !== null ? { ...view.back, isClosed } : { tab: view.tab, isExpanded: view.isExpanded, isClosed },
+})
+
 // Back to where the branch list was opened from.
 export const backPatch = ({ back }: View): Partial<View> => ({ workspace: 'repos', back: null, ...(back === null ? {} : { tab: back.tab }) })
 
-export const branchPatch = ({ view }: Model): Partial<View> =>
-  isShowing(view, 'branches') ? backPatch(view) : { tab: 'workspace', workspace: 'branches', back: { tab: view.tab, isExpanded: view.isExpanded } }
+export const branchPatch = ({ view }: Model): Partial<View> => (isShowing(view, 'branches') ? backPatch(view) : openBranches(view))
 
 export const changesPatch: Partial<View> = { tab: 'workspace', workspace: 'changes' }
 
 const syncOf = ({ ahead = 0, behind = 0 }: Repo) => `${behind > 0 ? ` ↓${behind}` : ''}${ahead > 0 ? ` ↑${ahead}` : ''}`
 
 export const branchSegs = (repo: Repo, isOpen = false): Seg[] => [seg(`⑂ ${repo.branch}`, 'info'), seg(syncOf(repo), 'warn'), seg(isOpen ? ' ▴' : ' ▾', 'dim')]
+
+// What stands before the row above the prompt while the pane is closed: the branch, and what a pull would do.
+export const bandHead = (model: Model, columns: number): { branch: Seg[]; sync: Seg[] } | null => {
+  const home = homeOf(model)
+  if (home === undefined || home.branch === '') return null
+  const isPulling = model.branches.busy === 'pull'
+  const sync = syncOf(home)
+
+  return {
+    branch: [seg(clip(`⑂ ${home.branch}`, columns >= WIDE ? 36 : 16), 'info'), ...(home.files > 0 ? [seg('*', 'warn')] : [])],
+    sync: home.hasUpstream === false ? [] : isPulling ? [seg('↻ đang pull…', 'run')] : [seg('↻', 'dim'), ...(sync === '' ? [] : [seg(sync, 'warn')])],
+  }
+}
 
 // ------------------------------------------------------------- branches
 
@@ -47,7 +66,7 @@ export const branchRows = (model: Model, columns: number): Row[] => {
   const locals = found.filter(one => one.remote === null)
   const remotes = found.filter(one => one.remote !== null)
   const fresh = newBranch(list, view.filter)
-  const { behind = 0 } = home
+  const { behind = 0, hasUpstream = true } = home
   const busy = { switch: 'Đang chuyển nhánh…', fetch: 'Đang fetch…', pull: 'Đang pull…', '': '' }[branches.busy]
   const group = (title: string, refs: typeof found, most: number): Row[] =>
     refs.length === 0
@@ -66,7 +85,8 @@ export const branchRows = (model: Model, columns: number): Row[] => {
 
   return section('Branches', !isRead ? '' : view.filter.trim() === '' ? `${list.length} nhánh` : `${found.length}/${list.length} khớp`, columns, [
     [{ segs: [], input: { key: filterKey(view), placeholder: 'gõ để lọc, hoặc tên nhánh mới' } }],
-    ...spaced([button(behind > 0 ? `↓ Pull ${behind}` : '↓ Pull', { kind: 'git', verb: 'pull' }, 'git-pull'), button('⇣ Fetch', { kind: 'git', verb: 'fetch' }, 'git-fetch')], columns),
+    ...flow([...(hasUpstream ? [button(behind > 0 ? `↓ Pull ${behind}` : '↓ Pull', { kind: 'git', verb: 'pull' }, 'git-pull')] : []), button('⇣ Fetch', { kind: 'git', verb: 'fetch' }, 'git-fetch')], columns),
+    ...(hasUpstream ? [] : note('Nhánh này chưa có upstream nên chưa pull được.', columns)),
     ...(busy === '' ? [] : [text([seg('◐ ', 'run'), seg(busy)])]),
     ...(branches.error === '' ? [] : wrap(branches.error, columns - 2, 6).map((one, at) => text([seg(at === 0 ? '! ' : '  ', 'bad', true), seg(one, 'bad')]))),
     ...(session.isWorking ? wrap('Claude đang làm việc: đổi nhánh lúc này sẽ đổi luôn file nó đang sửa.', columns - 2).map((one, at) => text([seg(at === 0 ? '! ' : '  ', 'warn'), seg(one, 'warn')])) : []),
@@ -80,25 +100,6 @@ export const branchRows = (model: Model, columns: number): Row[] => {
 }
 
 // ------------------------------------------------------------- changes
-
-// One cell between neighbours; what does not fit goes on to the next row.
-const spaced = (items: readonly Item[], columns: number): Row[] => {
-  const rows: Row[] = []
-  let left = 0
-  for (const one of items) {
-    const size = segsWidth(one.segs)
-    const last = rows.at(-1)
-    if (last === undefined || size + 1 > left) {
-      rows.push([one])
-      left = columns - size
-    } else {
-      last.push({ segs: [seg(' ')] }, one)
-      left -= size + 1
-    }
-  }
-
-  return rows
-}
 
 const lines = ({ added, removed }: Pick<FileChange, 'added' | 'removed'>): Seg[] => [seg(`+${added}`, 'ok'), seg(' '), seg(`-${removed}`, 'bad')]
 
@@ -120,7 +121,7 @@ const diffPart = (model: Model, file: FileChange, columns: number): Row[] => {
 
   return [
     ...(view.isSplit ? splitRows(rows, columns).map(text) : [[{ segs: [], code: { source: sourceOf(rows), path: file.path } }]]),
-    ...(pages.length > 1 ? spaced([...(page > 0 ? [turn('‹ Trước', page - 1)] : []), { segs: [seg(`trang ${page + 1}/${pages.length}`, 'dim')] }, ...(page < pages.length - 1 ? [turn('Sau ›', page + 1)] : [])], columns) : []),
+    ...(pages.length > 1 ? flow([...(page > 0 ? [turn('‹ Trước', page - 1)] : []), { segs: [seg(`trang ${page + 1}/${pages.length}`, 'dim')] }, ...(page < pages.length - 1 ? [turn('Sau ›', page + 1)] : [])], columns) : []),
     blank,
   ]
 }
@@ -144,7 +145,7 @@ export const changesRows = (model: Model, columns: number): Row[] => {
   ]
 
   return section('Changes', files.length === 0 ? '' : `${files.length} file · +${total.added} -${total.removed}`, columns, [
-    ...(buttons.length > 0 ? [...spaced(buttons, columns), blank] : []),
+    ...(buttons.length > 0 ? [...flow(buttons, columns), blank] : []),
     ...(changes.note !== '' && isRead
       ? note(changes.note, columns)
       : !isRead

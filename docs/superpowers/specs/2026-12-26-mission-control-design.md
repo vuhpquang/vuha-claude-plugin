@@ -112,6 +112,11 @@ Mod chỉ đọc backlog. **▶ Start** và **+ Add task** điền sẵn prompt 
 - **Review, Commit + push, ▶ Run** gửi prompt ngay. Tên file, tên agent do repo đặt nên được đưa vào dạng chuỗi có ngoặc kép; tên có khoảng trắng hoặc ký tự lạ thì chỉ điền vào ô nhập để người dùng xem trước. `/compact` và các nút của backlog chỉ điền vào ô nhập.
 - **Agents:** model lấy từ kết quả `agent.spawn`, sau đó model và effort lấy từ từng `turn.step`.
 
+`branch-bar` và `mr-panel` được gộp tiếp ở 0.10.0:
+
+- **Dòng trên ô nhập** có thêm tên nhánh và nút pull. Mở danh sách nhánh từ đây (pane đang đóng) thì chọn xong pane đóng lại và con trỏ về ô nhập. Pull lỗi thì báo bằng toast. Lệnh `/pull` được giữ; `/branch` thì không, vì Claude Code đã dùng tên đó.
+- **MR:** chỉ đọc GitLab khi mục này đang mở, tối đa mỗi 5 phút một lần, và không chặn các việc nền khác. Địa chỉ lấy từ `gitlabApiUrl` hoặc `GITLAB_API_URL`, không đoán theo remote của repo, vì token sẽ bị gửi tới nơi repo chỉ định. Không đi theo redirect cũng vì lý do đó. Đọc lỗi thì giữ danh sách cũ.
+
 ## Code map
 
 Đầu tab **Workspace** là bản đồ của repo vừa được sửa (chưa sửa gì thì repo của session):

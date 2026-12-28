@@ -89,7 +89,7 @@ export const parseStatus = (stdout: string) => {
   const sync = /^# branch\.ab \+(\d+) -(\d+)$/.exec(rows.find(one => one.startsWith('# branch.ab ')) ?? '')
   const oid = rows.find(one => one.startsWith('# branch.oid '))?.slice(13, 20) ?? ''
 
-  return { branch: head === '(detached)' ? oid : head, ahead: Number(sync?.[1] ?? 0), behind: Number(sync?.[2] ?? 0), files: rows.filter(one => !one.startsWith('#')).length }
+  return { branch: head === '(detached)' ? oid : head, hasUpstream: rows.some(one => one.startsWith('# branch.upstream ')), ahead: Number(sync?.[1] ?? 0), behind: Number(sync?.[2] ?? 0), files: rows.filter(one => !one.startsWith('#')).length }
 }
 
 export const parseShortstat = (stdout: string) => ({

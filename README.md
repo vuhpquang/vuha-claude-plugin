@@ -8,14 +8,12 @@ Marketplace chứa plugin Claude Code của Vu Ha: **mods** (giao diện và hoo
 
 | Mod | Hiện ở đâu | Làm gì | Lệnh |
 | --- | --- | --- | --- |
-| [`mr-panel`](mods/mr-panel) | pane bên cạnh | MR GitLab đang mở của bạn và MR đang chờ bạn review: trạng thái (ready, conflict, ci failed, …), số comment. **▶ review** nhờ Claude review MR. Tự refresh mỗi 5 phút. | `/mr-panel` mở/đóng |
-| [`branch-bar`](mods/branch-bar) | band + picker | Dòng `⑂ master* ↻ ↓2 ↑1` trên ô nhập, giống thanh trạng thái VS Code. Bấm tên nhánh mở bảng chọn: gõ để lọc, chọn nhánh local hoặc nhánh chỉ có trên remote (tự tạo nhánh tracking), hoặc tạo nhánh mới từ chữ đang gõ; lỗi git (ví dụ thay đổi chưa commit bị đè) hiện ngay trong bảng. Bấm ↻ để `git pull --ff-only`. Tự cập nhật sau mỗi lệnh shell và mỗi lượt. | `/branch` (hoặc `/branch-bar`) · `/pull` |
 | [`restart`](mods/restart) | command | `/restart` thoát Claude Code rồi mở lại **đúng session đang chạy** trong cùng tab terminal, kèm `--dangerously-skip-permissions`; `/restart safe` thì giữ hỏi quyền. Cần một hàm `claude` trong zsh (cài bằng `/restart setup`), chạy được với mọi alias gọi `claude` và giữ `CLAUDE_CONFIG_DIR`. | `/restart setup` một lần, rồi mở tab mới |
 | [`jira-band`](mods/jira-band) | band trên prompt | Lấy mã Jira từ tên branch (`feature/ABC-123-…`), hiện trạng thái, tiêu đề, assignee; bấm mã để mở ticket. | `/jira-band` bật/tắt |
 | [`cost-guard`](mods/cost-guard) | status line | `💸 $1.23 · 5h 42% · 7d 12%`: chi phí session và rate limit. Toast một lần khi vượt ngưỡng. Dùng chung với `mission-control` thì đặt `showStatus: false` để không hiện trùng. | — |
 | [`turn-timer`](mods/turn-timer) | status line | `⏱ 1m15s · 8 tools` chạy trong lúc Claude làm việc, `✓ …` khi xong. Toast khi một turn dài hơn 2 phút. | — |
 | [`image-peek`](mods/image-peek) | band + pane | Ảnh paste vào ô nhập (`[Image #N]`) hiện thumbnail ngay phía trên prompt khi đang soạn, và dưới mỗi tin nhắn đã gửi. Bấm `⤢ #N` mở ảnh lớn ở pane bên phải (`h`/`l` ảnh trước/sau, `q` đóng). Nút **Hide/Show** thu gọn thumbnail. Cần terminal vẽ được ảnh (Ghostty, kitty, iTerm2 3.5+); chỉ đọc PNG. | `/image-peek` ẩn/hiện · `/image-peek open` |
-| [`mission-control`](mods/mission-control) | band + pane | Đầu pane luôn hiện repo, nhánh, thư mục, số dòng đổi, model, effort và % context đã dùng. Bấm tên nhánh để đổi nhánh (gõ để lọc, `Enter` chọn; có nhánh remote, tạo nhánh mới, fetch, pull); bấm số dòng đổi để xem thay đổi. Theo dõi session trong 8 tab: **Overview** (đang chạy gì, plan, context window chia theo loại kèm chi phí ước tính, rate limit 5h/7d và giờ reset, thời gian session và mốc auto-compact, repo và file vừa đụng, backlog, chat, thời gian chạy, alert, gợi ý bước tiếp), **Plan** (các bước Claude tự ghi bằng tool `plan`, và backlog của repo: `backlog/tasks` của [Backlog.md](https://github.com/MrLesk/Backlog.md) hoặc checklist trong `BACKLOG.md`, `TODO.md`), **Workspace** (bản đồ code của repo: file đang đọc, đang sửa sáng lên rồi nguội dần, trỏ chuột để xem tên file; các repo, worktree đang đụng tới, session khác; mục **Changes**: file chưa commit, bấm để xem diff unified hoặc side by side, **Review** nhờ Claude review cả repo hoặc file đang mở, **↑ Commit + push** nhờ Claude commit rồi push; mục **Branches**), **History** (chat một dòng, bấm để xem đủ; thời gian chạy so với trung bình), **Skills** (mọi skill và command dùng được, nhóm theo plugin, bấm để đọc mô tả; skill đang chạy ở step nào), **Workflow** (Timeline, Flow, Sequence), **Agents** (agent đang chạy kèm model và effort; mọi loại agent cài trên máy, bấm để đọc mô tả, **▶ Run** giao task hiện tại cho agent đó), **Rules** (file rule, bấm để đọc; hook đã cấu hình). Cảnh báo khi có yêu cầu quyền, agent đứng yên quá 2 phút, lặp cùng một lỗi 3 lần, hoặc context đầy 80% (kèm nút `/compact`). Khi đóng pane, một dòng trên ô nhập vẫn hiện model, effort, % context và việc đang chạy. Phần đang chạy thì chuyển động (tắt bằng `motion: false`). Dấu `≈` là phần mod suy ra. Terminal hẹp thì pane nằm trên prompt, thu còn 5 dòng (repo, model, plan, việc mới nhất, các tab); bấm một tab để mở rộng, **▴ Thu gọn** để thu lại. | Tự mở khi bắt đầu session (terminal từ 144 cột; tắt bằng `openOnStart: false`) · `/mc` mở/đóng · `/mc changes`, `/mc branches`, `/mc <tab>` mở thẳng mục đó · `1`-`8` hoặc chữ đầu tab (`O P W H S F A R`) đổi tab, `Esc` về ô nhập · `/mc add <path>` ghim repo để đo cả diff (repo khác chỉ hiện nhánh) · ngưỡng và prompt của hai nút Review, Commit + push trong `/config` |
+| [`mission-control`](mods/mission-control) | band + pane | Đầu pane luôn hiện repo, nhánh, thư mục, số dòng đổi, model, effort và % context đã dùng. Bấm tên nhánh để đổi nhánh (gõ để lọc, `Enter` chọn; có nhánh remote, tạo nhánh mới, fetch, pull); bấm số dòng đổi để xem thay đổi. Theo dõi session trong 8 tab: **Overview** (đang chạy gì, plan, context window chia theo loại kèm chi phí ước tính, rate limit 5h/7d và giờ reset, thời gian session và mốc auto-compact, repo và file vừa đụng, backlog, chat, thời gian chạy, alert, gợi ý bước tiếp), **Plan** (các bước Claude tự ghi bằng tool `plan`, và backlog của repo: `backlog/tasks` của [Backlog.md](https://github.com/MrLesk/Backlog.md) hoặc checklist trong `BACKLOG.md`, `TODO.md`), **Workspace** (bản đồ code của repo: file đang đọc, đang sửa sáng lên rồi nguội dần, trỏ chuột để xem tên file; các repo, worktree đang đụng tới, session khác; mục **Changes**: file chưa commit, bấm để xem diff unified hoặc side by side, **Review** nhờ Claude review cả repo hoặc file đang mở, **↑ Commit + push** nhờ Claude commit rồi push; mục **Branches**; mục **MR**: MR GitLab đang chờ bạn review và MR của bạn, kèm trạng thái (ready, ci failed, conflict…), bấm số MR để mở trên web, **Review** nhờ Claude review, tự làm mới mỗi 5 phút), **History** (chat một dòng, bấm để xem đủ; thời gian chạy so với trung bình), **Skills** (mọi skill và command dùng được, nhóm theo plugin, bấm để đọc mô tả; skill đang chạy ở step nào), **Workflow** (Timeline, Flow, Sequence), **Agents** (agent đang chạy kèm model và effort; mọi loại agent cài trên máy, bấm để đọc mô tả, **▶ Run** giao task hiện tại cho agent đó), **Rules** (file rule, bấm để đọc; hook đã cấu hình). Cảnh báo khi có yêu cầu quyền, agent đứng yên quá 2 phút, lặp cùng một lỗi 3 lần, hoặc context đầy 80% (kèm nút `/compact`). Khi đóng pane, một dòng trên ô nhập vẫn hiện nhánh (bấm để đổi, chọn xong pane tự đóng lại), nút pull `↻ ↓2 ↑1`, model, effort, % context và việc đang chạy. Phần đang chạy thì chuyển động (tắt bằng `motion: false`). Dấu `≈` là phần mod suy ra. Terminal hẹp thì pane nằm trên prompt, thu còn 5 dòng (repo, model, plan, việc mới nhất, các tab); bấm một tab để mở rộng, **▴ Thu gọn** để thu lại. | Tự mở khi bắt đầu session (terminal từ 144 cột; tắt bằng `openOnStart: false`) · `/mc` mở/đóng · `/mc changes`, `/mc branches`, `/mc mr`, `/mc <tab>` mở thẳng mục đó · `/pull` chạy `git pull --ff-only` · `1`-`8` hoặc chữ đầu tab (`O P W H S F A R`) đổi tab, `Esc` về ô nhập · `/mc add <path>` ghim repo để đo cả diff (repo khác chỉ hiện nhánh) · ngưỡng và prompt của hai nút Review, Commit + push trong `/config` |
 
 ### `vuha-toolkit` (agents + skills + hooks)
 
@@ -36,8 +34,6 @@ Marketplace chứa plugin Claude Code của Vu Ha: **mods** (giao diện và hoo
 Gõ trong prompt của Claude Code (terminal). Cài cái nào thì gõ dòng đó:
 
 ```
-/plugin install mr-panel --marketplace vuhpquang/vuha-claude-plugin
-/plugin install branch-bar --marketplace vuhpquang/vuha-claude-plugin
 /plugin install restart --marketplace vuhpquang/vuha-claude-plugin
 /plugin install jira-band --marketplace vuhpquang/vuha-claude-plugin
 /plugin install cost-guard --marketplace vuhpquang/vuha-claude-plugin
@@ -60,7 +56,7 @@ claude plugin install mission-control@vuha-claude-plugin
 
 ## Cấu hình
 
-### GitLab (`mr-panel`, `/standup`) và Jira (`jira-band`, `/standup`)
+### GitLab (`mission-control`, `/standup`) và Jira (`jira-band`, `/standup`)
 
 Token được đọc từ biến môi trường, không lưu trong settings:
 
@@ -77,7 +73,7 @@ Cũng có thể đặt URL qua `/config` (dòng của plugin) hoặc trong `~/.c
 ```json
 {
   "pluginConfigs": {
-    "mr-panel":  { "options": { "gitlabApiUrl": "https://gitlab.example.com/api/v4" } },
+    "mission-control": { "options": { "gitlabApiUrl": "https://gitlab.example.com/api/v4" } },
     "jira-band": { "options": { "jiraUrl": "https://jira.example.com", "jiraUser": "" } },
     "cost-guard": { "options": { "costWarnUsd": 5, "rateWarnPercent": 80, "showStatus": false } },
     "turn-timer": { "options": { "longTurnSeconds": 120 } }
@@ -133,23 +129,23 @@ plugins/vuha-toolkit/               # plugin thường
 
 ```bash
 claude plugin validate .                      # marketplace
-claude plugin validate mods/mr-panel          # manifest + hooks module, như engine sẽ đọc
-claude plugin test mods/mr-panel              # *.test.ts
+claude plugin validate mods/mission-control   # manifest + hooks module, như engine sẽ đọc
+claude plugin test mods/mission-control       # *.test.ts
 
 # chạy thử từ thư mục (chỉ session này, sửa file là tự hot-reload)
-claude --plugin-dir ./mods/mr-panel --plugin-dir ./plugins/vuha-toolkit
+claude --plugin-dir ./mods/mission-control --plugin-dir ./plugins/vuha-toolkit
 ```
 
 Hoặc thêm cả repo làm marketplace local. Khi đó plugin đọc thẳng từ thư mục: sửa xong chạy `/reload-plugins`, không cần cài lại:
 
 ```bash
 claude plugin marketplace add .
-claude plugin install mr-panel@vuha-claude-plugin
+claude plugin install mission-control@vuha-claude-plugin
 ```
 
-Type-check: sau khi mod được load lần đầu, engine sinh `.claude-plugin/types/` và `tsconfig.json` trong thư mục mod (đã gitignore), rồi chạy `npx tsc -p mods/mr-panel`.
+Type-check: sau khi mod được load lần đầu, engine sinh `.claude-plugin/types/` và `tsconfig.json` trong thư mục mod (đã gitignore), rồi chạy `npx tsc -p mods/mission-control`.
 
-Lưu ý khi viết mod: hàm nào nhận `$` phải khai báo ở top-level của file, vì validator theo dõi các lời gọi `$`. Mỗi band trên prompt nên `await next(e)` rồi đặt kết quả bên dưới tree của mình, để các band khác (`branch-bar`, `jira-band`) vẫn hiện được.
+Lưu ý khi viết mod: hàm nào nhận `$` phải khai báo ở top-level của file, vì validator theo dõi các lời gọi `$`. Mỗi band trên prompt nên `await next(e)` rồi đặt kết quả bên dưới tree của mình, để các band khác (`jira-band`, `mission-control`) vẫn hiện được.
 
 ### Thêm plugin mới
 

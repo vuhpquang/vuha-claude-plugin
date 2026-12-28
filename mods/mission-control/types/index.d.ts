@@ -105,6 +105,8 @@ export type Repo = {
   /** Commits its upstream lacks, and those it lacks of its upstream. */
   ahead?: number
   behind?: number
+  /** The branch has one to pull from; absent while not measured. */
+  hasUpstream?: boolean
   reads: number
   edits: number
   isHome: boolean
@@ -140,6 +142,30 @@ export type Branches = {
   list: BranchRef[]
   busy: '' | 'switch' | 'fetch' | 'pull'
   /** What git last refused, or ''. */
+  error: string
+}
+
+export type MergeRequest = {
+  id: number
+  iid: number
+  title: string
+  url: string
+  project: string
+  author: string
+  /** GitLab's `detailed_merge_status`. */
+  status: string
+  isDraft: boolean
+  hasConflicts: boolean
+  notes: number
+}
+
+export type MergeRequests = {
+  mine: MergeRequest[]
+  toReview: MergeRequest[]
+  /** When they were last read; 0 before the first read. */
+  at: number
+  isLoading: boolean
+  /** Why the latest read failed, or ''. */
   error: string
 }
 
@@ -207,9 +233,9 @@ export type View = {
   /** Above the prompt the pane is a few lines; true once a tab was opened there. */
   isExpanded: boolean
   /** What the Workspace tab shows. */
-  workspace: 'repos' | 'changes' | 'branches'
+  workspace: 'repos' | 'changes' | 'branches' | 'mrs'
   /** Where the branch list was opened from, to go back to. */
-  back: { tab: Tab; isExpanded: boolean } | null
+  back: { tab: Tab; isExpanded: boolean; isClosed?: boolean } | null
   /** The changed file whose diff is open, or ''. */
   file: string
   /** The diff has old and new side by side. */
@@ -283,6 +309,7 @@ declare module 'claude-code' {
       repos: Repo[]
       changes: Changes
       branches: Branches
+      mrs: MergeRequests
       files: RecentFile[]
       chat: Message[]
       plan: Plan

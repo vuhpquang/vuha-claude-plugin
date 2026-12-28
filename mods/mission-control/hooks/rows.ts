@@ -12,6 +12,8 @@ export type Action =
   | { kind: 'send'; text: string }
   | { kind: 'switch'; choice: Choice }
   | { kind: 'git'; verb: 'fetch' | 'pull' }
+  /** Read the merge requests again. */
+  | { kind: 'mrs' }
 
 // One piece of a row; with an action it is a button.
 // `map` stands for the map of the repository, that many rows tall; `code` for a
@@ -23,6 +25,8 @@ export type Item = {
   map?: { root: string; rows: number }
   code?: { source: string; path: string }
   input?: { key: string; placeholder: string }
+  /** Where a press on it goes, in the browser. */
+  link?: string
 }
 export type Row = Item[]
 
@@ -66,6 +70,25 @@ export const section = (title: string, right: string, columns: number, rows: Row
 
 export const switcher = <T extends string>(options: readonly (readonly [T, string])[], current: T, patch: (id: T) => Partial<View>): Row =>
   options.map(([id, label]): Item => ({ segs: chip(label, id === current), action: { kind: 'view', patch: patch(id) }, key: `switch-${id}` }))
+
+// One cell between neighbours; what does not fit goes on to the next row.
+export const flow = (items: readonly Item[], columns: number): Row[] => {
+  const rows: Row[] = []
+  let left = 0
+  for (const one of items) {
+    const size = segsWidth(one.segs)
+    const last = rows.at(-1)
+    if (last === undefined || size + 1 > left) {
+      rows.push([one])
+      left = columns - size
+    } else {
+      last.push({ segs: [seg(' ')] }, one)
+      left -= size + 1
+    }
+  }
+
+  return rows
+}
 
 // The end of a path says the most, so a long one loses its start.
 export const shortPath = (path: string, columns: number) => {
