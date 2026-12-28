@@ -1,11 +1,12 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderChildren, RenderElement } from 'claude-code'
 
-import type { Message, OtherSession, Repo, Rule, Run, RunKind, Task } from '../types'
+import type { CatalogEntry, Message, OtherSession, Repo, Rule, Run, RunKind, Task } from '../types'
 import { addAgent, callEnded, callStarted, callText, endAgent, errorKeyOf, MAIN, newAgent, openCalls, patchAgent } from './agents'
 import { changedPaths, lightsOf, named, parseTree, plotsOf, TREE } from './atlas'
 import type { AtlasFile, Plot } from './atlas'
 import { CHECKLISTS, compareIds, DEFAULT_STATUSES, EMPTY_BACKLOG, MAX_TASKS, parseChecklist, parseConfig, parseTask } from './backlog'
+import { clipText, entryOf, installedFolders, RULE_CHARS } from './catalog'
 import { clip, fitting, flat, scopeOf, segsWidth } from './format'
 import type { Seg, Tone } from './format'
 import { moves } from './motion'
@@ -28,6 +29,8 @@ const session = atom({ plugin: 'mission-control', key: 'session' } as const, EMP
 const skills = atom({ plugin: 'mission-control', key: 'skills' } as const, [])
 const workflows = atom({ plugin: 'mission-control', key: 'workflows' } as const, [])
 const agents = atom({ plugin: 'mission-control', key: 'agents' } as const, [])
+const skillCatalog = atom({ plugin: 'mission-control', key: 'skillCatalog' } as const, [] as CatalogEntry[])
+const agentCatalog = atom({ plugin: 'mission-control', key: 'agentCatalog' } as const, [] as CatalogEntry[])
 const rules = atom({ plugin: 'mission-control', key: 'rules' } as const, [])
 const hooks = atom({ plugin: 'mission-control', key: 'hooks' } as const, [])
 const repos = atom({ plugin: 'mission-control', key: 'repos' } as const, [])
@@ -120,6 +123,8 @@ const model = async ($: EngineInterface): Promise<Model> => ({
   session: await read($, session),
   skills: await read($, skills),
   workflows: await read($, workflows),
+  skillCatalog: await read($, skillCatalog),
+  agentCatalog: await read($, agentCatalog),
   agents: await read($, agents),
   rules: await read($, rules),
   hooks: await read($, hooks),
@@ -315,6 +320,8 @@ const load = async ($: EngineInterface) => {
     await update($, hooks, () => hooksOf(found))
   })
   await quietly(() => findRules($))
+  await quietly(() => readCatalog($, 'skill'))
+  await quietly(() => readCatalog($, 'agent'))
   await quietly(() => readBacklog($))
   await quietly(async () => {
     // The transcripts of this project sit in one folder, one file per session.
@@ -479,13 +486,58 @@ const findRules = async ($: EngineInterface) => {
   const { cwd } = await read($, session)
   const home = (await $.env.get('HOME')) ?? ''
   const root = (await $.env.get('CLAUDE_CONFIG_DIR')) ?? ''
-  const found: Rule[] = []
-  for (const one of rulePlaces(cwd, home, root)) {
-    if (await $.fs.exists(one.path).catch(() => false)) found.push({ path: shortPath(one.path, cwd, home), kind: one.kind })
-  }
   const list = await $.fs.list(`${cwd}/.claude/rules`).catch(() => [])
-  for (const one of list) if (one.name.endsWith('.md')) found.push({ path: `.claude/rules/${one.name}`, kind: 'Rule' })
+  const places = [
+    ...rulePlaces(cwd, home, root),
+    ...list.filter(one => one.name.endsWith('.md')).map(one => ({ path: `${cwd}/.claude/rules/${one.name}`, kind: 'Rule' })),
+  ]
+  const found: Rule[] = []
+  for (const one of places) {
+    if (!(await $.fs.exists(one.path).catch(() => false))) continue
+    const body = await $.fs.read(one.path).catch(() => '')
+    found.push({ path: shortPath(one.path, cwd, home), kind: one.kind, body: clipText(body, RULE_CHARS) })
+  }
   await update($, rules, () => found)
+}
+
+// The skills and commands, or the agents, a folder holds; each with its file's text.
+const catalogFiles = async ($: EngineInterface, folder: string, kind: 'skill' | 'agent') => {
+  if (kind === 'agent') {
+    const list = await $.fs.list(`${folder}/agents`).catch(() => [])
+
+    return list.filter(one => one.kind === 'file' && one.name.endsWith('.md')).map(one => ({ name: one.name.slice(0, -3), path: `${folder}/agents/${one.name}` }))
+  }
+  const dirs = await $.fs.list(`${folder}/skills`).catch(() => [])
+  const skills = await Promise.all(
+    dirs.filter(one => one.kind === 'dir').map(async one => ({ name: one.name, path: `${folder}/skills/${one.name}/SKILL.md` })),
+  )
+  const commands = (await $.fs.list(`${folder}/commands`).catch(() => [])).filter(one => one.kind === 'file' && one.name.endsWith('.md'))
+
+  return [...skills, ...commands.map(one => ({ name: one.name.slice(0, -3), path: `${folder}/commands/${one.name}` }))]
+}
+
+// What the person can use, read from disk: their own first, then each installed plugin.
+const readCatalog = async ($: EngineInterface, kind: 'skill' | 'agent') => {
+  const { cwd } = await read($, session)
+  const home = (await $.env.get('HOME')) ?? ''
+  const config = (await $.env.get('CLAUDE_CONFIG_DIR')) ?? `${home}/.claude`
+  const installed: unknown = await $.fs
+    .read(`${config}/plugins/installed_plugins.json`)
+    .then(text => JSON.parse(text) as unknown)
+    .catch(() => null)
+  const own = [...new Set([`${cwd}/.claude`, config, `${home}/.claude`])].filter(one => one.startsWith('/'))
+  const folders = [...own.map(path => ({ set: '', path })), ...installedFolders(installed)]
+  const found = new Map<string, CatalogEntry>()
+  for (const { set, path } of folders) {
+    for (const file of await catalogFiles($, path, kind)) {
+      if (!(await $.fs.exists(file.path).catch(() => false))) continue
+      const text = await $.fs.read(file.path).catch(() => '')
+      const entry = entryOf(text, file.name, set, shortPath(file.path, cwd, home))
+      if (entry !== null && !found.has(entry.id)) found.set(entry.id, entry)
+    }
+  }
+  const sorted = [...found.values()].sort((a, b) => a.set.localeCompare(b.set) || a.name.localeCompare(b.name))
+  await update($, kind === 'skill' ? skillCatalog : agentCatalog, () => sorted)
 }
 
 const skillText = async ($: EngineInterface, id: string) => {

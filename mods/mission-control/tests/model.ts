@@ -25,7 +25,12 @@ export const full = (): Model => {
     skills: startSkill(startSkill([], 'kit:first', `1. ${LONG}\n2. Hai`, AT - 9000), 'kit:second', '1. Một\n2. Hai\nkit:third', AT - 5000),
     workflows: [run],
     agents: [agent('main', { permission: `Bash ${LONG}` }), agent('a', { lastAt: AT - 200000 }), agent('b', { errorKey: LONG, errorCount: 3 }), agent('c', { status: 'done', endedAt: AT })],
-    rules: [{ path: LONG, kind: 'Project' }],
+    skillCatalog: [
+      { id: 'kit:first', name: 'first', set: 'kit', description: LONG, path: '~/.claude/plugins/kit/skills/first/SKILL.md' },
+      { id: 'own', name: 'own', set: '', description: '', path: '.claude/skills/own/SKILL.md' },
+    ],
+    agentCatalog: [{ id: 'Explore', name: 'Explore', set: 'kit', description: `${LONG}\n${LONG}`, path: '~/.claude/plugins/kit/agents/Explore.md' }],
+    rules: [{ path: LONG, kind: 'Project', body: `${LONG}\n\n${LONG}` }],
     hooks: [{ event: 'PreToolUse', commands: [LONG] }],
     repos: [{ ...newRepo('/repo/home', '/repo/home/.git', AT), isHome: true, branch: LONG, added: 500, files: 3, edits: 1 }, newRepo(`/repo/${LONG}`, '/repo/home/.git', AT)],
     files: [{ path: `/repo/home/${LONG}`, root: '/repo/home', isEdit: true, at: AT }],
