@@ -1,5 +1,5 @@
 import type {
-  Agent, Backlog, CatalogEntry, HookEvent, Message, OtherSession, PastSession, Plan, PlanStep, RecentFile, Repo, Rule, Run, Session, Skill, Tab, Task, View, Workflow,
+  Agent, Backlog, HookEvent, Message, OtherSession, PastSession, Plan, PlanStep, RecentFile, Repo, Rule, Run, Session, Skill, Tab, Task, View, Workflow,
 } from '../types'
 import { alertsOf } from './agents'
 import type { Alert, Limits } from './agents'
@@ -17,8 +17,6 @@ import { changedLines, orderRepos } from './workspace'
 export type Model = {
   session: Session
   skills: readonly Skill[]
-  skillCatalog: readonly CatalogEntry[]
-  agentCatalog: readonly CatalogEntry[]
   workflows: readonly Workflow[]
   agents: readonly Agent[]
   rules: readonly Rule[]
@@ -355,7 +353,7 @@ const overview = (model: Model, columns: number): Row[] => {
             const count = one === null ? 'planned' : one.steps.length > 0 ? countOf(one) : elapsed(one, model.now)
             const segs = line([seg(`${ICON[status]} `, TONE[status]), seg(name, one === null ? 'dim' : 'normal')], columns, [seg(count, 'dim')])
 
-            return one === null ? text(segs) : press(segs, columns, { kind: 'view', patch: { tab: 'skills', open: `skill:${one.id}` } }, `pipe-${index}`)
+            return one === null ? text(segs) : press(segs, columns, { kind: 'view', patch: { tab: 'skills', skill: index } }, `pipe-${index}`)
           }),
         )
       : []),
@@ -584,88 +582,51 @@ const history = (model: Model, columns: number): Row[] => {
   ]
 }
 
-// A row of a list that opens in place: `▸ name` folded, `▾ name` with its details under it.
-type Listed = { key: string; id: string; name: string; set: string; description: string; path: string; body?: string }
-
-const listRows = (items: readonly Listed[], columns: number, open: string, right: (item: Listed) => Seg[], detail: (item: Listed) => Row[]): Row[] =>
-  items.flatMap((item): Row[] => {
-    const isOpen = item.key === open
-    const head = press(
-      line([seg(isOpen ? '▾ ' : '▸ ', 'dim'), seg(item.name, 'normal', true)], columns, right(item)),
-      columns,
-      { kind: 'view', patch: { open: isOpen ? '' : item.key } },
-      `open-${item.key}`,
-    )
-
-    return isOpen ? [head, ...detail(item), blank] : [head]
-  })
-
-const infoRows = (item: Listed, columns: number): Row[] => [
-  ...(item.description === '' ? [text([seg('  Không có mô tả.', 'dim')])] : wrap(item.description, columns - 2).map(one => text([seg(`  ${one}`)]))),
-  ...(item.path === '' ? [] : [text(line([seg(`  ${item.path}`, 'dim')], columns))]),
-]
-
-// The steps a skill reported when it ran in this session.
-const stepRows = (skill: Skill, now: number, columns: number): Row[] => {
-  const { total } = stepOf(skill)
-  if (total === 0) return note('  Đã dùng, nhưng skill này không liệt kê step.', columns)
-
-  return skill.steps.map((step, at) => {
-    const icon = step.isInferred && step.status !== 'pending' ? seg('≈ ', 'warn') : step.status === 'done' ? seg('● ', 'info') : seg(`${ICON[step.status]} `, TONE[step.status])
-    const time = step.startedAt === 0 ? '' : elapsed(step, now)
-
-    return text(
-      line([seg('  '), icon, seg(pad(String(at + 1), 3), 'dim'), seg(step.title, step.status === 'pending' ? 'dim' : 'normal', step.status === 'running')], columns, time === '' ? [] : [seg(time, 'dim')]),
-    )
-  })
-}
-
-// The skills on disk, then any the session used that no file was found for.
 const skillsTab = (model: Model, columns: number): Row[] => {
-  const known = new Set(model.skillCatalog.map(one => one.id))
-  const items: Listed[] = [
-    ...model.skillCatalog.map(one => ({ key: `skill:${one.id}`, id: one.id, name: one.name, set: one.set, description: one.description, path: one.path })),
-    ...[...new Set(model.skills.map(one => one.id))]
-      .filter(id => !known.has(id))
-      .flatMap((id): Listed[] => {
-        const used = model.skills.findLast(one => one.id === id)
+  const all = pipeline(model.skills)
+  if (all.length === 0) return section('Skills', '', columns, note('Session này chưa dùng skill nào.', columns))
+  const isWide = columns >= WIDE
+  const running = model.skills.findLastIndex(one => one.status === 'running')
+  const open = model.view.skill === -1 ? (running === -1 ? model.skills.length - 1 : running) : model.view.skill
+  const rows = all.flatMap(({ skill, name, index }): Row[] => {
+    if (skill === null) return [text(line([seg('○ '), seg(name, 'dim')], columns, [seg('planned  ', 'dim')]))]
+    const isOpen = index === open
+    const { done, total } = stepOf(skill)
+    const count = total > 0 ? countOf(skill) : elapsed(skill, model.now)
+    const right = [
+      ...(isWide && hasReports(skill) ? [moving(seg(bar(done, total, 10), TONE[skill.status]), skill.status === 'running' ? 'shine' : undefined), seg('  ')] : []),
+      seg(pad(count, 7, 'left')),
+      seg(isOpen ? ' ▾' : ' ▸', 'dim'),
+    ]
+    const head = press(
+      line([seg(`${ICON[skill.status]} `, TONE[skill.status]), seg(name, 'normal', true)], columns, right),
+      columns,
+      { kind: 'view', patch: { skill: isOpen ? -2 : index } },
+      `skill-${index}`,
+    )
+    if (!isOpen) return [head]
+    if (total === 0) return [head, ...note('  Skill này không liệt kê step.', columns)]
 
-        return used === undefined ? [] : [{ key: `skill:${id}`, id, name: used.name, set: used.set, description: '', path: 'Không thấy file của skill này trên máy' }]
+    return [
+      head,
+      ...skill.steps.map((step, at) => {
+        const icon = step.isInferred && step.status !== 'pending' ? seg('≈ ', 'warn') : step.status === 'done' ? seg('● ', 'info') : seg(`${ICON[step.status]} `, TONE[step.status])
+        const time = step.startedAt === 0 ? '' : elapsed(step, model.now)
+
+        return text(
+          line([seg('  '), icon, seg(pad(String(at + 1), 3), 'dim'), seg(step.title, step.status === 'pending' ? 'dim' : 'normal', step.status === 'running')], columns, time === '' ? [] : [seg(time, 'dim')]),
+        )
       }),
-  ]
-  const usedOf = (id: string) => model.skills.findLast(one => one.id === id)
-  const usedCount = items.filter(one => usedOf(one.id) !== undefined).length
-  const running = runningSkill(model)
-  const { current, index, total } = running === undefined ? { current: null, index: -1, total: 0 } : stepOf(running)
+      blank,
+    ]
+  })
+  const skill = runningSkill(model)
+  const { current, index, total } = skill === undefined ? { current: null, index: -1, total: 0 } : stepOf(skill)
   const main = model.agents.find(one => one.id === 'main')
+  const set = model.skills.at(-1)?.set ?? ''
 
   return [
-    ...section(
-      'Skills',
-      `${items.length} có sẵn · ${usedCount} đã dùng`,
-      columns,
-      listRows(
-        items,
-        columns,
-        model.view.open,
-        item => {
-          const used = usedOf(item.id)
-
-          return [
-            ...(used === undefined ? [] : [seg(`${ICON[used.status]} `, TONE[used.status]), seg(`${countOf(used)}  `, 'dim')]),
-            seg(item.set === '' ? 'của bạn' : item.set, 'dim'),
-          ]
-        },
-        item => {
-          const used = usedOf(item.id)
-
-          return [...infoRows(item, columns), ...(used === undefined ? [] : stepRows(used, model.now, columns))]
-        },
-      ),
-      'dim',
-      running !== undefined,
-    ),
-    ...(items.length === 0 ? note('Không tìm thấy skill nào trên máy.', columns) : []),
+    ...section(set === '' ? 'Skills' : `Skill set: ${set}`, `${model.skills.length}/${all.length}`, columns, rows, 'dim', skill !== undefined),
     ...(current === null
       ? []
       : section('Current step', `${index + 1}/${total} · ${elapsed(current, model.now)}`, columns, [
@@ -727,8 +688,6 @@ const agentsTab = (model: Model, columns: number): Row[] => {
   const found = new Map(alerts(model).map(one => [one.agentId, one]))
   const main = found.get('main')
   const isWide = columns >= WIDE
-  const items: Listed[] = model.agentCatalog.map(one => ({ key: `agent:${one.id}`, id: one.id, name: one.name, set: one.set, description: one.description, path: one.path }))
-  const ran = (name: string) => model.agents.filter(one => one.type === name && one.id !== 'main').length
   const rows = [...live]
     .sort((a, b) => Number(found.has(b.id)) - Number(found.has(a.id)))
     .slice(0, 20)
@@ -750,20 +709,25 @@ const agentsTab = (model: Model, columns: number): Row[] => {
   return [
     ...(main === undefined ? [] : section('Main', '', columns, [text(line([seg('! ', 'warn'), seg(main.kind, 'warn', true), seg(` ${main.text}`)], columns))])),
     ...section('Running agents', `${live.length} running · ${over.length} done`, columns, rows.length > 0 ? rows.slice(0, -1) : note('Không có agent nào đang chạy.', columns), 'dim', live.length > 0),
-    ...section(
-      'Agent có sẵn',
-      `${items.length}`,
-      columns,
-      items.length === 0
-        ? note('Không tìm thấy agent nào trên máy.', columns)
-        : listRows(
-            items,
-            columns,
-            model.view.open,
-            item => [...(ran(item.name) > 0 ? [seg(`${ran(item.name)} lần  `, 'dim')] : []), seg(item.set === '' ? 'của bạn' : item.set, 'dim')],
-            item => infoRows(item, columns),
-          ),
-    ),
+    ...(over.length > 0
+      ? section(
+          'Completed',
+          '',
+          columns,
+          over
+            .sort((a, b) => b.endedAt - a.endedAt)
+            .slice(0, 10)
+            .map(one =>
+              text(
+                line(
+                  [seg(`${ICON[one.status]} `, TONE[one.status]), seg(isWide ? `${pad(one.name, 34)} ` : one.name), ...(isWide ? [seg(one.origin || one.type, 'dim')] : [])],
+                  columns,
+                  [seg(elapsed(one, model.now), 'dim')],
+                ),
+              ),
+            ),
+        )
+      : []),
   ]
 }
 
@@ -774,16 +738,7 @@ const rulesTab = (model: Model, columns: number): Row[] => [
     columns,
     model.rules.length === 0
       ? note('Không thấy file CLAUDE.md hay rule nào.', columns)
-      : listRows(
-          model.rules.map((one): Listed => ({ key: `rule:${one.path}`, id: one.path, name: one.path, set: one.kind, description: '', path: '', body: one.body ?? '' })),
-          columns,
-          model.view.open,
-          item => [seg(item.set, 'dim')],
-          item =>
-            item.body === undefined || item.body.trim() === ''
-              ? [text([seg('  File trống.', 'dim')])]
-              : item.body.split('\n').flatMap(one => wrap(one === '' ? ' ' : one, columns - 2)).map(one => text([seg(`  ${one}`, 'dim')])),
-        ),
+      : model.rules.map(one => text(line([seg('✓ ', 'ok'), seg(one.path)], columns, [seg(one.kind, 'dim')]))),
   ),
   ...section(
     'Hooks by event',
