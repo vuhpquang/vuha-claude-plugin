@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "description": "A row above the prompt showing the Jira ticket named in the current git branch",
   "author": { "name": "vu.ha" },
+  "license": "MIT",
   "types": "./types/index.d.ts",
   "userConfig": {
     "jiraUrl": {

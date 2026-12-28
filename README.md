@@ -294,3 +294,7 @@ Thêm plugin:
 </details>
 
 > Mod (function hooks) là API early access, có thể thay đổi giữa các bản Claude Code.
+
+## Giấy phép
+
+[MIT](LICENSE) © 2026 Vu Ha

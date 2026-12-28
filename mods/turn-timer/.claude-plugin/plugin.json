@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "description": "Live turn time and tool-call count on the status line, with a toast after a long turn",
   "author": { "name": "vu.ha" },
+  "license": "MIT",
   "userConfig": {
     "longTurnSeconds": {
       "type": "number",
