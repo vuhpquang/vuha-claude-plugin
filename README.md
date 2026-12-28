@@ -1,79 +1,214 @@
-# vuha-claude-plugin
+<h1 align="center">vuha-claude-plugin</h1>
 
-Marketplace chứa plugin Claude Code của Vu Ha: **mods** (giao diện và hook viết bằng TypeScript), **subagents**, **skills** và **command hooks**.
+<p align="center">
+  Mod, agent, skill và hook cho Claude Code, làm để dùng hằng ngày trong terminal.
+</p>
+
+<p align="center">
+  <a href="#cài-đặt">Cài đặt</a> ·
+  <a href="#mission-control">Mission Control</a> ·
+  <a href="#các-mod-khác">Các mod khác</a> ·
+  <a href="#vuha-toolkit">vuha-toolkit</a> ·
+  <a href="#cấu-hình">Cấu hình</a> ·
+  <a href="#phát-triển">Phát triển</a>
+</p>
+
+![Claude Code với pane Mission Control bên phải: plan, skill và agent đang chạy, context window, file vừa đụng](docs/images/mission-control.png)
+
+<p align="center"><sub>Ảnh chụp từ một dự án mẫu: repo, ticket và pull request trong ảnh đều là dữ liệu giả.</sub></p>
 
 ## Có gì
 
-### Mods
-
-| Mod | Hiện ở đâu | Làm gì | Lệnh |
-| --- | --- | --- | --- |
-| [`restart`](mods/restart) | command | `/restart` thoát Claude Code rồi mở lại **đúng session đang chạy** trong cùng tab terminal, kèm `--dangerously-skip-permissions`; `/restart safe` thì giữ hỏi quyền. Cần một hàm `claude` trong zsh (cài bằng `/restart setup`), chạy được với mọi alias gọi `claude` và giữ `CLAUDE_CONFIG_DIR`. | `/restart setup` một lần, rồi mở tab mới |
-| [`jira-band`](mods/jira-band) | band trên prompt | Lấy mã Jira từ tên branch (`feature/ABC-123-…`), hiện trạng thái, tiêu đề, assignee; bấm mã để mở ticket. | `/jira-band` bật/tắt |
-| [`cost-guard`](mods/cost-guard) | status line | `💸 $1.23 · 5h 42% · 7d 12%`: chi phí session và rate limit. Toast một lần khi vượt ngưỡng. Dùng chung với `mission-control` thì đặt `showStatus: false` để không hiện trùng. | — |
-| [`turn-timer`](mods/turn-timer) | status line | `⏱ 1m15s · 8 tools` chạy trong lúc Claude làm việc, `✓ …` khi xong. Toast khi một turn dài hơn 2 phút. | — |
-| [`image-peek`](mods/image-peek) | band + pane | Ảnh paste vào ô nhập (`[Image #N]`) hiện thumbnail ngay phía trên prompt khi đang soạn, và dưới mỗi tin nhắn đã gửi. Bấm `⤢ #N` mở ảnh lớn ở pane bên phải (`h`/`l` ảnh trước/sau, `q` đóng). Nút **Hide/Show** thu gọn thumbnail. Cần terminal vẽ được ảnh (Ghostty, kitty, iTerm2 3.5+); chỉ đọc PNG. | `/image-peek` ẩn/hiện · `/image-peek open` |
-| [`mission-control`](mods/mission-control) | band + pane | Đầu pane luôn hiện repo, nhánh, thư mục, số dòng đổi, model, effort và % context đã dùng. Bấm tên nhánh để đổi nhánh (gõ để lọc, `Enter` chọn; có nhánh remote, tạo nhánh mới, fetch, pull); bấm số dòng đổi để xem thay đổi. Theo dõi session trong 8 tab: **Overview** (đang chạy gì, plan, context window chia theo loại kèm chi phí ước tính, rate limit 5h/7d và giờ reset, thời gian session và mốc auto-compact, repo và file vừa đụng, backlog, chat, thời gian chạy, alert, gợi ý bước tiếp), **Plan** (các bước Claude tự ghi bằng tool `plan`, và backlog của repo: `backlog/tasks` của [Backlog.md](https://github.com/MrLesk/Backlog.md) hoặc checklist trong `BACKLOG.md`, `TODO.md`), **Workspace** (bản đồ code của repo: file đang đọc, đang sửa sáng lên rồi nguội dần, trỏ chuột để xem tên file; các repo, worktree đang đụng tới, session khác; mục **Changes**: file chưa commit, bấm để xem diff unified hoặc side by side, **Review** nhờ Claude review cả repo hoặc file đang mở, **↑ Commit + push** nhờ Claude commit rồi push; mục **Branches**; mục **MR**: MR GitLab đang chờ bạn review và MR của bạn, kèm trạng thái (ready, ci failed, conflict…), bấm số MR để mở trên web, **Review** nhờ Claude review, tự làm mới mỗi 5 phút), **History** (chat một dòng, bấm để xem đủ; thời gian chạy so với trung bình), **Skills** (mọi skill và command dùng được, nhóm theo plugin, bấm để đọc mô tả; skill đang chạy ở step nào), **Workflow** (Timeline, Flow, Sequence), **Agents** (agent đang chạy kèm model và effort; mọi loại agent cài trên máy, bấm để đọc mô tả, **▶ Run** giao task hiện tại cho agent đó), **Rules** (file rule, bấm để đọc; hook đã cấu hình). Cảnh báo khi có yêu cầu quyền, agent đứng yên quá 2 phút, lặp cùng một lỗi 3 lần, hoặc context đầy 80% (kèm nút `/compact`). Khi đóng pane, một dòng trên ô nhập vẫn hiện nhánh (bấm để đổi, chọn xong pane tự đóng lại), nút pull `↻ ↓2 ↑1`, model, effort, % context và việc đang chạy. Phần đang chạy thì chuyển động (tắt bằng `motion: false`). Dấu `≈` là phần mod suy ra. Terminal hẹp thì pane nằm trên prompt, thu còn 5 dòng (repo, model, plan, việc mới nhất, các tab); bấm một tab để mở rộng, **▴ Thu gọn** để thu lại. | Tự mở khi bắt đầu session (terminal từ 144 cột; tắt bằng `openOnStart: false`) · `/mc` mở/đóng · `/mc changes`, `/mc branches`, `/mc mr`, `/mc <tab>` mở thẳng mục đó · `/pull` chạy `git pull --ff-only` · `1`-`8` hoặc chữ đầu tab (`O P W H S F A R`) đổi tab, `Esc` về ô nhập · `/mc add <path>` ghim repo để đo cả diff (repo khác chỉ hiện nhánh) · ngưỡng và prompt của hai nút Review, Commit + push trong `/config` |
-
-### `vuha-toolkit` (agents + skills + hooks)
-
-| | Tên | Làm gì |
-| --- | --- | --- |
-| agent | `vuha-toolkit:jira-ops` | Thao tác Jira hàng loạt (chuyển, clone, sửa description/point, liệt kê) qua `fs-mobile-mcp`, trả về bảng gọn thay vì JSON. Việc cần quyết định (break sub-task, chọn story cha) thì chỉ trả nháp. |
-| agent | `vuha-toolkit:lib-consumer-impact` | Chỉ đọc: một thay đổi ở fs-kits / miniapp-platform / frontend-kits ảnh hưởng mini-app nào, dòng nào, có breaking không, cần sửa gì. |
-| agent | `vuha-toolkit:miniapp-web` | Chạy mini-app trên web bằng simulator `@fs-frontend-kits/web-sim-ui` (`sim_local` / `yarn sim` / `npm run web` / `npx … local`; gói cũ `lending-web-mf-migration` làm backup), mở bằng Playwright, chụp màn hình, đọc console và API log, chẩn đoán lỗi. |
-| skill | `/standup [YYYY-MM-DD]` | Báo cáo daily từ commit (mọi repo trong `~/Work/Repos`), MR GitLab và ticket Jira của ngày làm việc trước. |
-| skill | `/release-notes [from] [to]` | Gom commit từ tag gần nhất thành release note (tính năng, sửa lỗi, breaking, nội bộ). |
-| skill | `/download-music <bài / album / link>` | Hỏi nguồn **YouTube** hay **Soulseek**. YouTube: hỏi link nếu chưa có, tải audio m4a bằng `yt-dlp` vào `~/Music/YouTube`. Soulseek: tìm qua MCP `soulseek` (slskd), chọn đúng version và chất lượng thật (lossless thật > MP3 320 > YouTube rip đội lốt FLAC, peer còn slot trống), tải và chờ xong. Xong thì đưa link bấm được mở thư mục trong Finder. |
-| skill | `/devlog [YYYY-MM-DD \| install \| uninstall]` | Viết dev log trong ngày vào Obsidian (`Dev Logs/<năm>/<tháng>/<ngày>.md`) từ commit và các phiên Claude Code: Summary (các bullet ngắn, hiện cả trong bảng `Dev Logs.base`), điểm nhấn, theo project (commit gấp gọn trong callout), review/điều tra, việc còn dở. Kèm `Dev Logs.base` để xem dạng bảng. `install` cài launchd `com.vuha.devlog` chạy 09:00 và 17:30 với `nice 10`: chỉ gọi Claude cho ngày có commit/prompt mới, viết bù ngày bị lỡ (7 ngày), buổi sáng chốt lại hôm qua, bỏ qua khi pin dưới 20%, xong thì báo thông báo macOS (log: `~/Library/Logs/vuha-devlog.log`). Commit tính theo ngày viết (author date), rebase hôm sau không bị ghi lặp. |
-| hook | PostToolUse `Edit\|Write` | Chạy `prettier --write` và `eslint --fix` trên file vừa sửa, **chỉ trong dự án prod** (đường dẫn khớp `/Work/Repos/momo/(mini-app\|library)/`). Lỗi eslint không tự sửa được thì trả về cho Claude sửa tiếp. |
-| hook | UserPromptSubmit + Stop | Gửi thông báo macOS (có âm thanh) khi Claude làm xong một turn dài từ 30 giây trở lên. |
+| Plugin | Làm gì |
+| --- | --- |
+| [`mission-control`](#mission-control) | Pane bên phải cho biết session đang làm gì: plan, diff, nhánh, MR/PR, agent, context window |
+| [`image-peek`](#image-peek) | Xem ảnh đã paste ngay trong terminal |
+| [`jira-band`](#jira-band-turn-timer-cost-guard) | Ticket Jira của nhánh hiện tại, nằm trên ô nhập |
+| [`turn-timer`](#jira-band-turn-timer-cost-guard) | Thời gian và số tool của turn đang chạy |
+| [`cost-guard`](#jira-band-turn-timer-cost-guard) | Chi phí session và rate limit, báo khi vượt ngưỡng |
+| [`restart`](#restart) | Thoát rồi mở lại đúng session đang chạy |
+| [`vuha-toolkit`](#vuha-toolkit) | 3 agent, 4 skill và 2 hook |
 
 ## Cài đặt
 
-Gõ trong prompt của Claude Code (terminal). Cài cái nào thì gõ dòng đó:
+Gõ trong ô nhập của Claude Code, cần cái nào thì cài cái đó:
 
 ```
-/plugin install restart --marketplace vuhpquang/vuha-claude-plugin
-/plugin install jira-band --marketplace vuhpquang/vuha-claude-plugin
-/plugin install cost-guard --marketplace vuhpquang/vuha-claude-plugin
-/plugin install turn-timer --marketplace vuhpquang/vuha-claude-plugin
-/plugin install image-peek --marketplace vuhpquang/vuha-claude-plugin
 /plugin install mission-control --marketplace vuhpquang/vuha-claude-plugin
+/plugin install image-peek --marketplace vuhpquang/vuha-claude-plugin
+/plugin install jira-band --marketplace vuhpquang/vuha-claude-plugin
+/plugin install turn-timer --marketplace vuhpquang/vuha-claude-plugin
+/plugin install cost-guard --marketplace vuhpquang/vuha-claude-plugin
+/plugin install restart --marketplace vuhpquang/vuha-claude-plugin
 /plugin install vuha-toolkit --marketplace vuhpquang/vuha-claude-plugin
 ```
 
-Lần đầu Claude Code hỏi **Add marketplace?** (`github:vuhpquang/vuha-claude-plugin`): bấm `y`, rồi chọn scope (user là mặc định, nhấn Enter). Mod chạy ngay trong session hiện tại.
+Lần đầu Claude Code hỏi **Add marketplace?**: bấm `y`, rồi chọn scope (Enter để lấy mặc định là user). Mod chạy ngay trong session hiện tại.
 
-`vuhpquang/vuha-claude-plugin` là cách viết tắt của repo GitHub. Claude Code clone repo về và đọc `.claude-plugin/marketplace.json` ở thư mục gốc để biết repo có plugin nào và mỗi plugin nằm ở đâu.
-
-Cách khác là thêm marketplace một lần, rồi cài từ CLI hoặc duyệt qua `/plugin`:
+<details>
+<summary>Cài bằng CLI, cập nhật, gỡ</summary>
 
 ```bash
+# thêm marketplace một lần, rồi cài từ CLI hoặc duyệt qua /plugin
 claude plugin marketplace add vuhpquang/vuha-claude-plugin
 claude plugin install mission-control@vuha-claude-plugin
+
+# cập nhật, sau đó gõ /reload-plugins trong session
+claude plugin marketplace update vuha-claude-plugin
+claude plugin update mission-control@vuha-claude-plugin
+
+# gỡ
+claude plugin uninstall mission-control@vuha-claude-plugin
 ```
+
+</details>
+
+## Mission Control
+
+Pane tự mở khi bắt đầu session nếu terminal rộng từ 144 cột. Gõ `/mc` để mở hoặc đóng.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/changes.png" alt="Mục Changes: diff của file chưa commit"><br><b>Changes.</b> File chưa commit và diff, unified hoặc side by side. <b>Review</b> và <b>Commit + push</b> giao việc cho Claude.</td>
+    <td width="50%"><img src="docs/images/pull-requests.png" alt="Mục PR: pull request đang mở của repo"><br><b>MR / PR.</b> Các request đang mở của đúng repo này, trên GitHub hoặc GitLab. Chỉ đọc khi bạn bấm <b>Làm mới</b>.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/branches.png" alt="Mục Branches: danh sách nhánh local và remote"><br><b>Branches.</b> Bấm tên nhánh ở đầu pane, gõ để lọc, <kbd>Enter</kbd> để đổi hoặc tạo nhánh. Có pull và fetch.</td>
+    <td><img src="docs/images/code-map.png" alt="Bản đồ code: file đang đọc và đang sửa sáng lên"><br><b>Code map.</b> File Claude đang đọc, đang sửa sáng lên rồi nguội dần. Trỏ chuột để xem tên file.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/agents.png" alt="Tab Agents: ba agent đang chạy"><br><b>Agents.</b> Agent đang chạy bằng model nào, effort nào, tới đâu rồi. <b>▶ Run</b> giao task hiện tại cho một agent có sẵn.</td>
+    <td><img src="docs/images/plan.png" alt="Tab Plan: các bước của plan và backlog"><br><b>Plan.</b> Các bước Claude tự ghi, và backlog của repo: <a href="https://github.com/MrLesk/Backlog.md">Backlog.md</a>, <code>BACKLOG.md</code> hoặc <code>TODO.md</code>.</td>
+  </tr>
+</table>
+
+Các tab còn lại:
+
+- **Overview**: tóm tắt mọi thứ đang chạy, context window chia theo loại, chi phí ước tính, rate limit 5h/7d, mốc auto-compact, gợi ý bước tiếp.
+- **History**: các lượt chat, thời gian chạy so với trung bình.
+- **Skills**: mọi skill và command dùng được, nhóm theo plugin; skill đang chạy ở step nào.
+- **Workflow**: xem workflow dạng timeline, flow hoặc sequence.
+- **Rules**: file rule và hook đã cấu hình.
+
+Pane cảnh báo khi có yêu cầu quyền, agent đứng yên quá 2 phút, một lỗi lặp lại 3 lần, hoặc context đầy 80% (kèm nút `/compact`). Dấu `≈` là số liệu mod suy ra, có thể lệch.
+
+Đóng pane thì vẫn còn một dòng trên ô nhập: nhánh, nút pull, model, việc đang chạy và % context.
+
+![Dòng trên ô nhập khi đóng pane, bên dưới là ticket Jira](docs/images/band.png)
+
+| Phím, lệnh | Tác dụng |
+| --- | --- |
+| `/mc` | Mở, đóng pane |
+| `/mc changes`, `/mc branches`, `/mc mr`, `/mc <tab>` | Mở thẳng mục đó |
+| `/mc add <path>` | Ghim thêm repo để đo cả diff |
+| `/pull` | `git pull --ff-only` |
+| `1` – `8`, hoặc `O P W H S F A R` | Đổi tab khi con trỏ đang ở pane |
+| `Esc` | Về ô nhập |
+
+Terminal hẹp thì pane chuyển lên trên ô nhập và thu còn 5 dòng; bấm một tab để mở rộng, **▴ Thu gọn** để thu lại.
+
+### MR và PR lấy từ đâu
+
+Mission Control đọc remote của repo đang mở để biết repo nằm ở đâu:
+
+| Remote | Cách đọc | Cần có |
+| --- | --- | --- |
+| github.com | Qua lệnh `gh`, dùng đăng nhập sẵn có của `gh` | `gh auth login` |
+| GitLab, kể cả self-host | Qua API của host trong remote | `GITLAB_PERSONAL_ACCESS_TOKEN` (scope `read_api`) |
+| GitHub Enterprise (`github.…`, `*.ghe.com`) | Qua `gh` | `gh auth login --hostname <host>` |
+
+Host khác được xem là GitLab. Bitbucket chưa đọc được.
+
+- **Không bao giờ tự gọi.** Mở pane, mở mục MR hay để đó cả ngày đều không gửi request nào. Mỗi lần bấm **↻ Làm mới** là một lần đọc, và hai lần đọc cách nhau ít nhất 5 giây.
+- **Hỏi trước khi gửi token.** Với host lạ, bạn phải bấm **Cho phép** một lần. Một repo clone về vì vậy không thể tự khai remote để lấy token của bạn.
+
+## Các mod khác
+
+### image-peek
+
+![Hai ảnh đã paste hiện thumbnail trên ô nhập, ảnh đầu mở lớn ở pane bên phải](docs/images/image-peek.png)
+
+Ảnh paste vào ô nhập hiện thumbnail ngay phía trên khi đang soạn, và dưới mỗi tin nhắn đã gửi. Bấm `⤢ #N` để mở lớn ở pane bên phải (`h`/`l` xem ảnh trước/sau, `q` đóng). `/image-peek` ẩn hoặc hiện, `/image-peek open` mở pane.
+
+Cần terminal vẽ được ảnh: Ghostty, kitty, iTerm2 3.5 trở lên. Chỉ đọc PNG.
+
+### jira-band, turn-timer, cost-guard
+
+| Mod | Hiện gì |
+| --- | --- |
+| [`jira-band`](mods/jira-band) | Lấy mã ticket từ tên nhánh (`feature/ABC-123-…`), hiện trạng thái, tiêu đề, assignee trên ô nhập. Bấm mã để mở ticket. `/jira-band` bật, tắt. |
+| [`turn-timer`](mods/turn-timer) | `⏱ 1m15s · 8 tools` trên status line khi Claude làm việc, `✓ …` khi xong. Toast khi một turn dài hơn 2 phút. |
+| [`cost-guard`](mods/cost-guard) | `💸 $1.23 · 5h 42% · 7d 12%` trên status line. Toast một lần khi vượt ngưỡng. Dùng chung với `mission-control` thì đặt `showStatus: false` cho khỏi trùng. |
+
+### restart
+
+`/restart` thoát Claude Code rồi mở lại đúng session đang chạy trong cùng tab terminal, kèm `--dangerously-skip-permissions`. Muốn vẫn được hỏi quyền thì dùng `/restart safe`.
+
+Trước lần dùng đầu tiên, chạy `/restart setup` rồi mở tab mới: lệnh này cài một hàm `claude` vào zsh. Hàm chạy được với mọi alias gọi `claude` và giữ `CLAUDE_CONFIG_DIR`.
+
+## vuha-toolkit
+
+**Agent**
+
+| Tên | Làm gì |
+| --- | --- |
+| `jira-ops` | Thao tác Jira hàng loạt (chuyển, clone, sửa description/point, liệt kê) qua `fs-mobile-mcp`, trả về bảng gọn thay vì JSON. Việc cần quyết định như chia sub-task, chọn story cha thì chỉ đưa bản nháp. |
+| `lib-consumer-impact` | Chỉ đọc. Một thay đổi ở fs-kits, miniapp-platform, frontend-kits ảnh hưởng mini-app nào, dòng nào, có breaking không, cần sửa gì. |
+| `miniapp-web` | Chạy mini-app trên web bằng simulator `@fs-frontend-kits/web-sim-ui`, mở bằng Playwright, chụp màn hình, đọc console và API log, tìm nguyên nhân lỗi. |
+
+**Skill**
+
+| Lệnh | Làm gì |
+| --- | --- |
+| `/standup [YYYY-MM-DD]` | Báo cáo daily từ commit (mọi repo trong `~/Work/Repos`), MR GitLab và ticket Jira của ngày làm việc trước. |
+| `/release-notes [from] [to]` | Gom commit từ tag gần nhất thành release note: tính năng, sửa lỗi, breaking, nội bộ. |
+| `/devlog [YYYY-MM-DD \| install \| uninstall]` | Viết dev log trong ngày vào Obsidian từ commit và các phiên Claude Code. `install` đặt lịch chạy 09:00 và 17:30. |
+| `/download-music <bài / album / link>` | Tải nhạc từ YouTube (`yt-dlp`) hoặc Soulseek (MCP `soulseek`), chọn bản đúng version và chất lượng thật, xong thì đưa link mở thư mục. |
+
+<details>
+<summary>Chi tiết <code>/devlog</code> và <code>/download-music</code></summary>
+
+**`/devlog`** ghi vào `Dev Logs/<năm>/<tháng>/<ngày>.md`: Summary, điểm nhấn, theo project (commit gấp gọn trong callout), review/điều tra, việc còn dở. Kèm `Dev Logs.base` để xem dạng bảng.
+
+- `install` cài launchd `com.vuha.devlog`, chạy với `nice 10` và bỏ qua khi pin dưới 20%.
+- Chỉ gọi Claude cho ngày có commit hoặc prompt mới. Buổi sáng chốt lại hôm qua, viết bù ngày bị lỡ trong 7 ngày.
+- Commit tính theo ngày viết (author date), nên rebase hôm sau không bị ghi lặp.
+- Xong thì báo bằng thông báo macOS. Log: `~/Library/Logs/vuha-devlog.log`.
+
+**`/download-music`** hỏi nguồn trước:
+
+- YouTube: hỏi link nếu chưa có, tải audio m4a vào `~/Music/YouTube`.
+- Soulseek: tìm qua slskd, ưu tiên lossless thật, rồi MP3 320, tránh bản rip YouTube đội lốt FLAC, chọn peer còn slot trống.
+
+</details>
+
+**Hook**
+
+| Khi nào | Làm gì |
+| --- | --- |
+| Sau `Edit`, `Write` | Chạy `prettier --write` và `eslint --fix` trên file vừa sửa, chỉ trong đường dẫn khớp `VUHA_LINT_PATHS`. Lỗi eslint không tự sửa được thì trả về cho Claude sửa tiếp. |
+| Xong một turn từ 30 giây | Gửi thông báo macOS có âm thanh. |
 
 ## Cấu hình
 
-### GitLab (`mission-control`, `/standup`) và Jira (`jira-band`, `/standup`)
-
-Token được đọc từ biến môi trường, không lưu trong settings:
+Token đọc từ biến môi trường, không lưu trong settings:
 
 ```bash
 # ~/.zshrc
-export GITLAB_API_URL="https://gitlab.example.com/api/v4"
-export GITLAB_PERSONAL_ACCESS_TOKEN="glpat-..."   # scope read_api
-export JIRA_URL="https://jira.example.com"
-export JIRA_API_TOKEN="..."                       # Jira Server/DC: personal access token (Bearer)
+export GITLAB_PERSONAL_ACCESS_TOKEN="glpat-..."   # mission-control, /standup (scope read_api)
+export GITLAB_API_URL="https://gitlab.example.com/api/v4"   # /standup
+export JIRA_URL="https://jira.example.com"        # jira-band, /standup
+export JIRA_API_TOKEN="..."                       # Jira Server/DC: personal access token
 ```
 
-Cũng có thể đặt URL qua `/config` (dòng của plugin) hoặc trong `~/.claude/settings.json`:
+`mission-control` tự biết địa chỉ GitLab từ remote. Host nào trùng với `GITLAB_API_URL` thì không cần bấm **Cho phép**.
+
+Các lựa chọn khác nằm trong `/config` (dòng của plugin), hoặc `~/.claude/settings.json`:
 
 ```json
 {
   "pluginConfigs": {
-    "mission-control": { "options": { "gitlabApiUrl": "https://gitlab.example.com/api/v4" } },
+    "mission-control": { "options": { "openOnStart": true, "motion": true, "contextPercent": 80 } },
     "jira-band": { "options": { "jiraUrl": "https://jira.example.com", "jiraUser": "" } },
     "cost-guard": { "options": { "costWarnUsd": 5, "rateWarnPercent": 80, "showStatus": false } },
     "turn-timer": { "options": { "longTurnSeconds": 120 } }
@@ -81,13 +216,14 @@ Cũng có thể đặt URL qua `/config` (dòng của plugin) hoặc trong `~/.c
 }
 ```
 
-Với Jira Cloud, đặt `jiraUser` là email: plugin sẽ dùng basic auth (`email:token`). Để trống thì token được gửi dạng Bearer, dành cho Jira Server/DC.
+- `mission-control` còn cho đổi ngưỡng cảnh báo và prompt của hai nút **Review**, **Commit + push**. GitLab có API ở đường dẫn khác `/api/v4` thì đặt `gitlabApiUrl`.
+- Jira Cloud: đặt `jiraUser` là email để dùng basic auth. Để trống thì token gửi dạng Bearer, dành cho Jira Server/DC.
+- GitLab, Jira nội bộ cần VPN. Không kết nối được thì pane hoặc band hiện lỗi.
 
-GitLab/Jira nội bộ cần VPN. Khi không kết nối được, pane hoặc band sẽ hiện lỗi thay vì dữ liệu.
+<details>
+<summary>Biến môi trường của <code>vuha-toolkit</code></summary>
 
-### `vuha-toolkit`
-
-| Biến môi trường | Mặc định | Dùng cho |
+| Biến | Mặc định | Dùng cho |
 | --- | --- | --- |
 | `VUHA_LINT_PATHS` | `/Work/Repos/momo/(mini-app\|library)/` | regex (ERE) đường dẫn được lint khi sửa file |
 | `VUHA_NOTIFY_MIN_SECONDS` | `30` | turn ngắn hơn số giây này thì không thông báo |
@@ -97,20 +233,33 @@ GitLab/Jira nội bộ cần VPN. Khi không kết nối được, pane hoặc b
 | `VUHA_DEVLOG_CATCHUP_DAYS` | `7` | số ngày nhìn lại để viết bù |
 | `VUHA_DEVLOG_CLAUDE_CONFIG` | `~/.claude-work` | config dir Claude dùng khi chạy theo lịch |
 
-Hook lint dùng `prettier` và `eslint` cài trong `node_modules/.bin` của dự án (thư mục gần nhất tính từ file), không cài gì thêm.
+Hook lint dùng `prettier` và `eslint` trong `node_modules/.bin` của dự án (thư mục gần nhất tính từ file), không cài gì thêm.
 
-## Cập nhật và gỡ
+</details>
+
+## Phát triển
 
 ```bash
-claude plugin marketplace update vuha-claude-plugin
-claude plugin update mission-control@vuha-claude-plugin   # rồi /reload-plugins trong session
-claude plugin uninstall mission-control@vuha-claude-plugin
+claude plugin validate .                      # marketplace
+claude plugin validate mods/mission-control   # manifest và hooks module, như engine sẽ đọc
+claude plugin test mods/mission-control       # *.test.ts
+
+# chạy thử từ thư mục: chỉ session này, sửa file là tự hot-reload
+claude --plugin-dir ./mods/mission-control --plugin-dir ./plugins/vuha-toolkit
 ```
 
-## Cấu trúc repo
+Muốn dùng hằng ngày từ bản đang sửa thì thêm cả repo làm marketplace local. Sửa xong chạy `/reload-plugins`, không cần cài lại:
+
+```bash
+claude plugin marketplace add .
+claude plugin install mission-control@vuha-claude-plugin
+```
+
+<details>
+<summary>Cấu trúc repo</summary>
 
 ```
-.claude-plugin/marketplace.json     # danh sách mọi plugin trong repo (repo này = marketplace)
+.claude-plugin/marketplace.json     # danh sách plugin trong repo (repo này là marketplace)
 mods/<name>/                        # mod: function hooks (TS/TSX)
   .claude-plugin/plugin.json        # name, version, description, "types", "userConfig"
   hooks/hooks.json                  # { "modules": ["./register.tsx"] }
@@ -123,35 +272,25 @@ plugins/vuha-toolkit/               # plugin thường
   skills/<skill>/SKILL.md (+ scripts/)
   hooks/hooks.json                  # command hooks
   hooks/scripts/*.sh
+docs/images/                        # ảnh trong README
 ```
 
-## Phát triển
+</details>
 
-```bash
-claude plugin validate .                      # marketplace
-claude plugin validate mods/mission-control   # manifest + hooks module, như engine sẽ đọc
-claude plugin test mods/mission-control       # *.test.ts
+<details>
+<summary>Lưu ý khi viết mod, thêm plugin mới</summary>
 
-# chạy thử từ thư mục (chỉ session này, sửa file là tự hot-reload)
-claude --plugin-dir ./mods/mission-control --plugin-dir ./plugins/vuha-toolkit
-```
+- Hàm nào nhận `$` phải khai báo ở top-level của file, vì validator theo dõi các lời gọi `$`.
+- Mỗi band trên ô nhập nên `await next(e)` rồi đặt kết quả bên dưới phần của mình, để band khác vẫn hiện được.
+- Type-check: load mod một lần để engine sinh `.claude-plugin/types/` (đã gitignore), rồi chạy `npx tsc -p mods/mission-control`.
 
-Hoặc thêm cả repo làm marketplace local. Khi đó plugin đọc thẳng từ thư mục: sửa xong chạy `/reload-plugins`, không cần cài lại:
-
-```bash
-claude plugin marketplace add .
-claude plugin install mission-control@vuha-claude-plugin
-```
-
-Type-check: sau khi mod được load lần đầu, engine sinh `.claude-plugin/types/` và `tsconfig.json` trong thư mục mod (đã gitignore), rồi chạy `npx tsc -p mods/mission-control`.
-
-Lưu ý khi viết mod: hàm nào nhận `$` phải khai báo ở top-level của file, vì validator theo dõi các lời gọi `$`. Mỗi band trên prompt nên `await next(e)` rồi đặt kết quả bên dưới tree của mình, để các band khác (`jira-band`, `mission-control`) vẫn hiện được.
-
-### Thêm plugin mới
+Thêm plugin:
 
 1. Tạo thư mục trong `mods/` hoặc `plugins/` theo cấu trúc trên.
 2. Thêm một entry vào `.claude-plugin/marketplace.json` (`name` trùng với `plugin.json`, `source` là đường dẫn tương đối).
-3. `claude plugin validate .`, rồi push.
-4. Khi ra bản mới thì tăng `version` trong `plugin.json` để người dùng nhận được qua `claude plugin update`.
+3. Chạy `claude plugin validate .`, rồi push.
+4. Ra bản mới thì tăng `version` trong `plugin.json` để người dùng nhận được qua `claude plugin update`.
 
-> Mods (function hooks) là API early access, có thể thay đổi giữa các bản Claude Code.
+</details>
+
+> Mod (function hooks) là API early access, có thể thay đổi giữa các bản Claude Code.
