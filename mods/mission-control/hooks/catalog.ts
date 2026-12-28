@@ -3,6 +3,9 @@ import { clip, flat } from './format'
 
 export const DESCRIPTION_CHARS = 400
 export const RULE_CHARS = 4000
+/** Largest file read whole for a rule, and for a skill's front matter. */
+export const RULE_FILE_BYTES = 256 * 1024
+export const CATALOG_FILE_BYTES = 64 * 1024
 
 export const clipText = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text)
 

@@ -6,7 +6,7 @@ import { addAgent, callEnded, callStarted, callText, endAgent, errorKeyOf, MAIN,
 import { changedPaths, lightsOf, named, parseTree, plotsOf, TREE } from './atlas'
 import type { AtlasFile, Plot } from './atlas'
 import { CHECKLISTS, compareIds, DEFAULT_STATUSES, EMPTY_BACKLOG, MAX_TASKS, parseChecklist, parseConfig, parseTask } from './backlog'
-import { clipText, entryOf, installedFolders, RULE_CHARS } from './catalog'
+import { clipText, CATALOG_FILE_BYTES, entryOf, installedFolders, RULE_CHARS, RULE_FILE_BYTES } from './catalog'
 import { clip, fitting, flat, scopeOf, segsWidth } from './format'
 import type { Seg, Tone } from './format'
 import { moves } from './motion'
@@ -482,6 +482,16 @@ const readBacklog = async ($: EngineInterface) => {
   await update($, backlog, () => (file === undefined || tasks.length === 0 ? EMPTY_BACKLOG : { source: file, statuses: DEFAULT_STATUSES, tasks, total: tasks.length }))
 }
 
+// The text of a file the catalog reads: a file under the project must lie inside it,
+// any other must be a regular file (links resolved); both must be under the size cap.
+const readCapped = async ($: EngineInterface, root: string, path: string, maxSize: number) => {
+  const isOk = root !== '' && path.startsWith(`${root}/`)
+    ? await isInside($, root, path, 'file', maxSize)
+    : await $.fs.stat(path, { resolve: true }).then(info => info.kind === 'file' && info.size <= maxSize).catch(() => false)
+
+  return isOk ? $.fs.read(path).catch(() => '') : ''
+}
+
 const findRules = async ($: EngineInterface) => {
   const { cwd } = await read($, session)
   const home = (await $.env.get('HOME')) ?? ''
@@ -494,7 +504,7 @@ const findRules = async ($: EngineInterface) => {
   const found: Rule[] = []
   for (const one of places) {
     if (!(await $.fs.exists(one.path).catch(() => false))) continue
-    const body = await $.fs.read(one.path).catch(() => '')
+    const body = await readCapped($, cwd, one.path, RULE_FILE_BYTES)
     found.push({ path: shortPath(one.path, cwd, home), kind: one.kind, body: clipText(body, RULE_CHARS) })
   }
   await update($, rules, () => found)
@@ -531,7 +541,8 @@ const readCatalog = async ($: EngineInterface, kind: 'skill' | 'agent') => {
   for (const { set, path } of folders) {
     for (const file of await catalogFiles($, path, kind)) {
       if (!(await $.fs.exists(file.path).catch(() => false))) continue
-      const text = await $.fs.read(file.path).catch(() => '')
+      // Only the front matter is needed, so a long file is not read whole.
+      const text = await readCapped($, cwd, file.path, CATALOG_FILE_BYTES)
       const entry = entryOf(text, file.name, set, shortPath(file.path, cwd, home))
       if (entry !== null && !found.has(entry.id)) found.set(entry.id, entry)
     }
