@@ -1,6 +1,6 @@
 {
   "name": "cost-guard",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Session cost and rate-limit usage on the status line, with a toast when a threshold is crossed",
   "author": {
     "name": "vu.ha"
@@ -22,7 +22,7 @@
     "showStatus": {
       "type": "boolean",
       "title": "Show on the status line",
-      "description": "Off when context-bar already shows cost and rate limits; the threshold toasts stay.",
+      "description": "Off when Mission Control already shows cost and rate limits; the threshold toasts stay.",
       "default": true
     }
   }

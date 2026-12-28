@@ -177,12 +177,44 @@ export type Session = {
   turnStartedAt: number
   isWorking: boolean
   hasReviewed: boolean
+  /** How hard the model thinks: a level, '' when it takes none, null until known. */
+  effort: string | null
+}
+
+/** One category of the context window, as /context lists it. */
+export type ContextRow = {
+  name: string
+  tokens: number
+  /** The theme's name for the colour /context draws it in. */
+  color: string
+  kind: 'used' | 'free' | 'buffer'
+}
+
+/** A rate-limit window: `five_hour`, `seven_day`. */
+export type RateWindow = { kind: string; percentUsed: number }
+
+/** The model, its context window by category, and what the session has used. */
+export type Usage = {
+  /** `Opus 4.6` */
+  model: string
+  totalTokens: number
+  maxTokens: number
+  percentage: number
+  /** The count at which the conversation is compacted by itself, or null. */
+  compactsAt: number | null
+  rows: ContextRow[]
+  /** The engine's estimate, not the bill; null where it keeps none. */
+  costUsd: number | null
+  rateLimits: RateWindow[]
+  startedAt: number
 }
 
 declare module 'claude-code' {
   interface PluginState {
     'mission-control': {
       session: Session
+      /** Null until first read. */
+      usage: Usage | null
       skills: Skill[]
       skillCatalog: CatalogEntry[]
       agentCatalog: CatalogEntry[]

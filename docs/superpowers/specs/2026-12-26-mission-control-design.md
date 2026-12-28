@@ -7,7 +7,7 @@ Trạng thái: chờ duyệt. Mockup giao diện đã duyệt ngày 2026-12-26.
 Một pane cạnh khung chat, nhìn vào là biết session đang làm gì: skill nào, step mấy, workflow tới phase nào, agent nào đang kẹt, đang đụng vào repo nào.
 
 - **Có:** 7 tab (Overview, Workspace, History, Skills, Workflow, Agents, Rules) và một dòng tóm tắt trên ô nhập khi đóng pane.
-- **Không làm:** chi phí, context, danh sách permission check (flightdeck và `context-bar` đã có); điều khiển hay dừng agent.
+- **Không làm:** danh sách permission check (flightdeck đã có); điều khiển hay dừng agent.
 - **Coi là hỏng nếu:** làm chậm hoặc đổi kết quả tool call, hoặc hiện tiến độ đoán mà không ghi là đoán.
 
 ## Hướng làm
@@ -44,6 +44,7 @@ Trên máy có managed settings, Claude Code đặt một lớp bảo vệ phía
 - Không có báo cáo step thì hiện `≈ ?/N`, không đoán step.
 - Rule: các file `CLAUDE.md` và `.claude/rules` tìm thấy trên đĩa, không có lý do nạp.
 - Hook: danh sách đã cấu hình trong settings; không có thời gian chạy hay lần bị chặn.
+- Model, effort, context (2026-12-28): mod `context-bar` được gộp vào đây và gỡ bỏ. Model và số token đọc từ `$.session.usage`, nhiều nhất 10 giây một lần trong lúc Claude làm việc. Effort lấy từ từng request (`turn.step`); trước request đầu tiên thì lấy từ settings.
 - Phase của agent: đọc `journal.jsonl` của run trong lúc chạy. Đây là file không có tài liệu; thiếu thì ghi `≈`.
 
 ## Alerts

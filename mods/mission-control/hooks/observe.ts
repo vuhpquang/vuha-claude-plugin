@@ -1,7 +1,7 @@
 import type { HookEvent, Session, View } from '../types'
 import { clip } from './format'
 
-export const EMPTY_SESSION: Session = { id: '', cwd: '', goal: '', turn: 0, turnStartedAt: 0, isWorking: false, hasReviewed: false }
+export const EMPTY_SESSION: Session = { id: '', cwd: '', goal: '', turn: 0, turnStartedAt: 0, isWorking: false, hasReviewed: false, effort: null }
 
 export const EMPTY_VIEW: View = { tab: 'overview', diagram: 'timeline', history: 'chat', open: '', message: -1, task: '', isDoneShown: false, isExpanded: false }
 

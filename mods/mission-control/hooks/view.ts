@@ -1,5 +1,5 @@
 import type {
-  Agent, Backlog, CatalogEntry, HookEvent, Message, OtherSession, PastSession, Plan, PlanStep, RecentFile, Repo, Rule, Run, Session, Skill, Tab, Task, View, Workflow,
+  Agent, Backlog, CatalogEntry, HookEvent, Message, OtherSession, PastSession, Plan, PlanStep, RecentFile, Repo, Rule, Run, Session, Skill, Tab, Task, Usage, View, Workflow,
 } from '../types'
 import { alertsOf } from './agents'
 import type { Alert, Limits } from './agents'
@@ -11,11 +11,13 @@ import type { Seg, Tone } from './format'
 import { progress } from './plan'
 import { summarize } from './runs'
 import { countOf, hasReports, pipeline, stepOf } from './skills'
+import { cellsOf, toneOf, windowLabel } from './usage'
 import { phaseStats } from './workflow'
 import { changedLines, orderRepos } from './workspace'
 
 export type Model = {
   session: Session
+  usage: Usage | null
   skills: readonly Skill[]
   skillCatalog: readonly CatalogEntry[]
   agentCatalog: readonly CatalogEntry[]
@@ -131,6 +133,20 @@ const shortPath = (path: string, columns: number) => {
   return clip(shown(), columns)
 }
 
+// Which model answers, how hard it thinks and how full its window is.
+const engineLine = ({ session, usage }: Model, columns: number, lead: string): Seg[] => {
+  if (usage === null) return line([seg(lead, 'dim'), seg('đang đọc model', 'dim')], columns)
+  const isWide = columns >= WIDE
+  const tone = toneOf(usage.percentage)
+  const effort = session.effort ?? ''
+
+  return line(
+    [seg(lead, 'dim'), seg(usage.model, 'info', true), ...(effort === '' ? [] : [seg(' · ', 'dim'), seg(effort), seg(isWide ? ' effort' : '', 'dim')])],
+    columns,
+    [seg('ctx ', 'dim'), ...(isWide ? [seg(`${bar(Math.min(100, usage.percentage), 100, 10)} `, tone)] : []), seg(`${usage.percentage}%`, tone, true)],
+  )
+}
+
 const header = (model: Model, columns: number): Row[] => {
   const { session } = model
   const home = model.repos.find(one => one.isHome)
@@ -148,6 +164,7 @@ const header = (model: Model, columns: number): Row[] => {
       ? [text(line([icon, seg(name, 'normal', true)], columns, [seg(branch, 'info')]))]
       : [text(line([icon, seg(name, 'normal', true)], columns)), text(line([seg('  '), seg(branch, 'info')], columns))]),
     ...(folder === '' ? [] : [text(line([seg('  '), seg(folder, 'dim')], columns, diff))]),
+    ...(model.usage === null ? [] : [text(engineLine(model, columns, '  '))]),
     ...(elsewhere === '' ? [] : [text(line([seg('  '), seg(elsewhere, 'run')], columns))]),
     ...(session.goal === '' ? [] : [text(line([seg('  '), seg(session.goal)], columns))]),
   ]
@@ -281,6 +298,52 @@ const planTab = (model: Model, columns: number): Row[] => {
   ]
 }
 
+// The parts one after another, a new row where the next does not fit.
+const packed = (parts: readonly Seg[][], columns: number): Row[] => {
+  const rows: Seg[][] = []
+  for (const part of parts) {
+    const last = rows.at(-1)
+    if (last !== undefined && segsWidth(last) + 3 + segsWidth(part) <= columns) last.push(seg(' · ', 'dim'), ...part)
+    else rows.push([...part])
+  }
+
+  return rows.map(one => text(clipSegs(one, columns)))
+}
+
+const GAP = 3
+
+// The context window as /context has it: a bar by category, what each colour is,
+// then what the session has used.
+const contextSection = ({ usage, now }: Model, columns: number): Row[] => {
+  if (usage === null) return []
+  const { rows, maxTokens, compactsAt, costUsd } = usage
+  const shown = rows.filter(one => one.tokens > 0)
+  const mark = (one: (typeof rows)[number], words: string): Seg => ({ ...seg(words, one.kind === 'used' ? 'normal' : 'dim'), color: one.color })
+  const name = Math.min(columns - 14, Math.max(0, ...shown.map(one => width(one.name))))
+  const perRow = Math.max(1, Math.min(3, Math.floor((columns + GAP) / (name + 14 + GAP))))
+  const legend = shown.map((one): Seg[] => [
+    mark(one, '■ '),
+    seg(pad(one.name.toLowerCase(), name), one.kind === 'used' ? 'normal' : 'dim'),
+    seg(pad(tokens(one.tokens), 7, 'left'), 'normal', true),
+    seg(pad(`${Math.round((one.tokens / Math.max(1, maxTokens)) * 100)}%`, 5, 'left'), 'dim'),
+  ])
+  const lines = Array.from({ length: Math.ceil(legend.length / perRow) }, (_, at) => legend.slice(at * perRow, (at + 1) * perRow))
+
+  return section('Context', `${tokens(usage.totalTokens) || '0'} / ${tokens(maxTokens)}`, columns, [
+    ...(shown.length === 0 ? [] : [text(cellsOf(rows, maxTokens, columns).map(({ row, count }) => mark(row, (row.kind === 'used' ? '█' : '░').repeat(count))))]),
+    ...lines.map(group => text(group.flatMap((one, index) => (index === 0 ? one : [seg(' '.repeat(GAP)), ...one])))),
+    ...packed(
+      [
+        ...(costUsd === null ? [] : [[seg(`≈$${costUsd.toFixed(2)}`, 'warn')]]),
+        ...usage.rateLimits.map(one => [seg(windowLabel(one), toneOf(one.percentUsed))]),
+        [seg('session ', 'dim'), seg(duration(now - usage.startedAt))],
+        ...(compactsAt === null ? [] : [[seg(`compact ở ${tokens(compactsAt)}`, 'dim')]]),
+      ],
+      columns,
+    ),
+  ])
+}
+
 const overview = (model: Model, columns: number): Row[] => {
   const isWide = columns >= WIDE
   const found = alertRows(model, columns)
@@ -325,6 +388,7 @@ const overview = (model: Model, columns: number): Row[] => {
       'dim',
       model.session.isWorking || running.length > 0,
     ),
+    ...contextSection(model, columns),
     // One repo alone is in the header already.
     ...(model.repos.length > 1 || model.files.length > 0
       ? section('Workspace', `${model.repos.length} repo · ${model.others.length + 1} session`, columns, [
@@ -865,10 +929,10 @@ const planStep = (model: Model) => {
 // Something is going on, so what stands for it may move; at rest nothing does.
 export const isLive = (model: Model) => model.session.isWorking || hasNews(model)
 
-// Above the prompt there is room for a glance: where the work is, how far the
-// plan got, what goes on now, and the tabs. Always as many rows, so the prompt
+// Above the prompt there is room for a glance: where the work is, the model, how
+// far the plan got, what goes on now, and the tabs. Always as many rows, so the prompt
 // does not jump.
-export const MINI_ROWS = 4
+export const MINI_ROWS = 5
 export const EXPANDED_ROWS = 24
 
 const nowLine = (model: Model): { left: Seg[]; right: Seg[] } => {
@@ -918,6 +982,7 @@ export const miniRows = (model: Model, columns: number): Row[] => {
 
   return [
     text(line([isLive(model) ? seg('◐ ', 'run') : seg('○ ', 'dim'), seg(name, 'normal', true), ...branch], size, home === undefined || home.branch === '' ? [] : diffOf(home))),
+    text(engineLine(model, size, size >= WIDE ? 'Model ' : '')),
     text(plan),
     text(line(now.left, size, now.right)),
     TABS.flatMap(({ id, label, letter }, index): Item[] => [

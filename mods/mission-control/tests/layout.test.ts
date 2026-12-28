@@ -26,7 +26,7 @@ test('no row of any tab is wider than the pane, and no row breaks a line', () =>
 
 test('an empty session draws every tab', () => {
   const model = full()
-  const empty: Model = { ...model, session: EMPTY_SESSION, skills: [], workflows: [], agents: [], rules: [], hooks: [], repos: [], files: [], chat: [], plan: { goal: null, steps: [] }, backlog: EMPTY_BACKLOG, atlas: { root: '', files: 0 }, runs: [], others: [] }
+  const empty: Model = { ...model, session: EMPTY_SESSION, usage: null, skills: [], workflows: [], agents: [], rules: [], hooks: [], repos: [], files: [], chat: [], plan: { goal: null, steps: [] }, backlog: EMPTY_BACKLOG, atlas: { root: '', files: 0 }, runs: [], others: [] }
   for (const { id } of TABS) expect(bodyRows({ ...empty, view: { ...EMPTY_VIEW, tab: id } }, 50).length).toBeGreaterThan(1)
   expect(bandLine(empty, 80)).toBe(null)
 })
@@ -42,7 +42,7 @@ test('two buttons never share a key', () => {
 
 test('above the prompt the pane is as many rows whatever goes on, none too wide', () => {
   const model = full()
-  const quiet: Model = { ...model, agents: [], workflows: [], skills: [], files: [], repos: [], plan: { goal: null, steps: [] }, session: EMPTY_SESSION }
+  const quiet: Model = { ...model, agents: [], workflows: [], skills: [], files: [], repos: [], plan: { goal: null, steps: [] }, session: EMPTY_SESSION, usage: null }
   for (const columns of [28, 40, 58, 72, 78, 107]) {
     for (const one of [model, { ...model, agents: [] }, { ...model, agents: [], workflows: [] }, { ...model, agents: [], workflows: [], skills: [] }, quiet]) {
       const rows = miniRows(one, columns)

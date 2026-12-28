@@ -21,7 +21,19 @@ export const full = (): Model => {
   const agent = (id: string, patch = {}) => ({ ...newAgent({ id, name: `${id} ${LONG}`, type: 'Explore', origin: 'skill: x', runId: '' }, AT - 200000), lastAt: AT, tokens: 51000, lastTool: LONG, ...patch })
 
   return {
-    session: { ...EMPTY_SESSION, id: 's', cwd: '/repo/home', goal: LONG, turn: 4, turnStartedAt: AT - 5000, isWorking: true },
+    session: { ...EMPTY_SESSION, id: 's', cwd: '/repo/home', goal: LONG, turn: 4, turnStartedAt: AT - 5000, isWorking: true, effort: 'xhigh' },
+    usage: {
+      model: 'Opus 5.6', totalTokens: 234_200, maxTokens: 1_000_000, percentage: 23, compactsAt: 967_000, costUsd: 1.234, startedAt: AT - 3_800_000,
+      rateLimits: [{ kind: 'five_hour', percentUsed: 10.4 }, { kind: 'seven_day', percentUsed: 82 }],
+      rows: [
+        { name: 'System prompt', tokens: 4200, color: 'promptBorder', kind: 'used' },
+        { name: 'System tools', tokens: 30_000, color: 'inactive', kind: 'used' },
+        { name: 'Custom agents', tokens: 0, color: 'permission', kind: 'used' },
+        { name: 'Messages', tokens: 200_000, color: 'purple_FOR_SUBAGENTS_ONLY', kind: 'used' },
+        { name: 'Free space', tokens: 732_800, color: 'promptBorder', kind: 'free' },
+        { name: 'Autocompact buffer', tokens: 33_000, color: 'inactive', kind: 'buffer' },
+      ],
+    },
     skills: startSkill(startSkill([], 'kit:first', `1. ${LONG}\n2. Hai`, AT - 9000), 'kit:second', '1. Một\n2. Hai\nkit:third', AT - 5000),
     workflows: [run],
     agents: [agent('main', { permission: `Bash ${LONG}` }), agent('a', { lastAt: AT - 200000 }), agent('b', { errorKey: LONG, errorCount: 3 }), agent('c', { status: 'done', endedAt: AT })],

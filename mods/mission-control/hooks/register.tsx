@@ -17,6 +17,7 @@ import { addRuns, readRuns, RUNS_KEY } from './runs'
 import { fillSkill, finishSkills, INPUT_SCHEMA, parseReport, reportStep, settleSkills, skillPlaces, startSkill, stepOf, TOOL_DESCRIPTION, TOOL_NAME, typedSkill } from './skills'
 import { alerts, bandLine, bodyRows, hasNews, isLive, headRows, TABS, EXPANDED_ROWS, expandedRows, MINI_ROWS, miniRows } from './view'
 import type { Action, Model, Row } from './view'
+import { effortIn, effortSet, LEVELS, usageOf } from './usage'
 import { addWorkflowAgent, applyJournal, endWorkflow, endWorkflowAgent, nameWorkflow, startWorkflow } from './workflow'
 import { addFile, bringsPrograms, CONFIG_KEYS, folderOf, GIT_ENV, gitIn, newRepo, parseShortstat, parseStatus, touchesOf, upsertRepo } from './workspace'
 
@@ -26,6 +27,7 @@ const PLAN_TOOL = `mcp__mission-control__${PLAN_TOOL_NAME}`
 const OTHER = 'session:'
 
 const session = atom({ plugin: 'mission-control', key: 'session' } as const, EMPTY_SESSION)
+const usage = atom({ plugin: 'mission-control', key: 'usage' } as const, null)
 const skills = atom({ plugin: 'mission-control', key: 'skills' } as const, [])
 const workflows = atom({ plugin: 'mission-control', key: 'workflows' } as const, [])
 const agents = atom({ plugin: 'mission-control', key: 'agents' } as const, [])
@@ -59,8 +61,7 @@ const COLOR: Record<Tone, string | undefined> = {
 const CHIP = { on: { fill: '#ae87f1', hot: '#c4a6f7', ink: '#24252f' }, off: { fill: '#3c3e4f', hot: '#565a75', ink: '#f7f7f1' } } as const
 const LIT = '#d9c4ff'
 
-const paintOf = ({ tone, chip }: Seg) => {
-  const color = COLOR[tone]
+const paintOf = ({ tone, chip, color = COLOR[tone] }: Seg) => {
   if (chip === undefined) return color === undefined ? {} : { color }
   const { fill, ink } = chip.isOn ? CHIP.on : CHIP.off
 
@@ -109,6 +110,11 @@ const noted = new Set<string>()
 const outputAt = new Map<string, number>()
 const taskFiles = new Map<string, { mtimeMs: number; task: Task | null }>()
 let isBacklogStale = false
+// Counting the window costs a little, so it is read at most this often mid-turn.
+const USAGE_MS = 10000
+let isUsageStale = true
+let usageAt = -Infinity
+let modelSeen = ''
 let isTicking = false
 let beatAt = 0
 let gitAt = 0
@@ -120,7 +126,9 @@ const mapped = async ($: EngineInterface) => {
 }
 
 const model = async ($: EngineInterface): Promise<Model> => ({
-  session: await read($, session),
+  // A session begun under an older version stored fewer fields.
+  session: { ...EMPTY_SESSION, ...(await read($, session)) },
+  usage: await read($, usage),
   skills: await read($, skills),
   workflows: await read($, workflows),
   skillCatalog: await read($, skillCatalog),
@@ -137,7 +145,6 @@ const model = async ($: EngineInterface): Promise<Model> => ({
   runs: await read($, runs),
   others: await read($, others),
   resumable: await read($, resumable),
-  // A session begun under an older version stored fewer fields.
   view: { ...EMPTY_VIEW, ...(await read($, view)) },
   now: await read($, now),
   limits: config.limits,
@@ -282,6 +289,46 @@ const follow = async ($: EngineInterface, at: number) => {
   }
 }
 
+// ------------------------------------------------------------- model and usage
+
+const readUsage = async ($: EngineInterface) => {
+  const [found, name] = await Promise.all([$.session.usage({ breakdown: 'summary' }), $.session.model()])
+  await update($, usage, () => usageOf(found, name))
+}
+
+// The level the settings ask for, until a request says which one it carries.
+const readEffort = async ($: EngineInterface) => {
+  const forced = await $.env.get('CLAUDE_CODE_EFFORT_LEVEL')
+  const effort = forced !== undefined && LEVELS.includes(forced) ? forced : effortIn(await $.settings.read(), await $.session.model())
+  await update($, session, one => ({ ...one, effort }))
+}
+
+// What /effort answered, as the transcript has it. A level for this session only is
+// nowhere else; a picker closed with no choice changes nothing.
+const readAnswer = async ($: EngineInterface) => {
+  const answer = (await $.session.messages()).at(-1)?.text ?? ''
+  if (!answer.startsWith('<local-command-stdout>') || answer.includes('Cancelled')) return
+  const effort = effortSet(answer)
+  if (effort === null) await readEffort($)
+  else await update($, session, one => ({ ...one, effort }))
+}
+
+// The model may be changed between turns, by /model or a setting.
+const watchUsage = async ($: EngineInterface, at: number) => {
+  const name = await $.session.model()
+  if (name !== modelSeen) {
+    // Each model has a level of its own.
+    if (modelSeen !== '') await readEffort($)
+    modelSeen = name
+    isUsageStale = true
+    usageAt = -Infinity
+  }
+  if (!isUsageStale || at - usageAt < USAGE_MS) return
+  isUsageStale = false
+  usageAt = at
+  await readUsage($)
+}
+
 // ------------------------------------------------------------- the clock
 
 const beat = async ($: EngineInterface, at: number) => {
@@ -318,6 +365,9 @@ const load = async ($: EngineInterface) => {
   await quietly(async () => {
     const found = configuredHooks(await $.settings.read())
     await update($, hooks, () => hooksOf(found))
+  })
+  await quietly(async () => {
+    if (((await read($, session)).effort ?? null) === null) await readEffort($)
   })
   await quietly(() => findRules($))
   await quietly(() => readBacklog($))
@@ -372,6 +422,8 @@ const tick = async ($: EngineInterface) => {
       for (const one of [calls, asks, offsets, noted, folders]) one.clear()
       beatAt = 0
       gitAt = 0
+      usageAt = -Infinity
+      isUsageStale = true
       await load($)
     }
     const before = await model($)
@@ -383,12 +435,15 @@ const tick = async ($: EngineInterface) => {
       await quietly(() => measure($))
       await quietly(() => chart($))
     }
+    await quietly(() => watchUsage($, at))
     if (isBacklogStale) {
       isBacklogStale = false
       await quietly(() => readBacklog($))
     }
     if (at - beatAt >= 30000) {
       beatAt = at
+      // At rest the session's time still moves, twice a minute.
+      await update($, now, () => at)
       await quietly(() => beat($, at))
     }
     if (!isLive) return
@@ -657,7 +712,7 @@ export const register: Register = (on, options) => {
       if (id !== '') await $.store.delete(OTHER + id)
       if (e.reason !== 'clear' && e.reason !== 'resume') return
       for (const one of [calls, asks, offsets, noted, outputAt]) one.clear()
-      await update($, session, one => ({ ...EMPTY_SESSION, id: one.id, cwd: one.cwd }))
+      await update($, session, one => ({ ...EMPTY_SESSION, id: one.id, cwd: one.cwd, effort: one.effort }))
       await update($, skills, () => [])
       await update($, workflows, () => [])
       await update($, agents, () => [])
@@ -704,6 +759,10 @@ export const register: Register = (on, options) => {
     await quietly(async () => {
       const at = await $.clock.now()
       asks.delete(id)
+      if (id === MAIN) {
+        const effort = String(e.effort ?? '')
+        if ((await read($, session)).effort !== effort) await update($, session, one => ({ ...one, effort }))
+      }
       // A finished agent that takes a step was resumed.
       await update($, agents, list =>
         patchAgent(list, id, one => ({ ...one, status: 'running', endedAt: 0, lastAt: at, permission: '' })),
@@ -715,6 +774,7 @@ export const register: Register = (on, options) => {
       yield chunk
     }
     const result = await stream.result
+    if (id === MAIN) isUsageStale = true
     await quietly(async () => {
       const used = result.usage?.output_tokens
       if (typeof used === 'number') await update($, agents, list => patchAgent(list, id, one => ({ ...one, tokens: one.tokens + used })))
@@ -740,6 +800,8 @@ export const register: Register = (on, options) => {
 
         return
       }
+      isUsageStale = true
+      usageAt = -Infinity
       await update($, session, one => ({ ...one, isWorking: false }))
       await update($, now, () => at)
       await say($, 'Claude', e.answer)
@@ -750,6 +812,22 @@ export const register: Register = (on, options) => {
       }
       for (const one of await read($, repos)) if (one.isHome || one.edits > 0) stale.add(one.root)
     })
+
+    return done
+  })
+
+  on('session.compact', async ($, e, next) => {
+    const done = await next(e)
+    isUsageStale = true
+    usageAt = -Infinity
+
+    return done
+  })
+
+  on('command.run', { command: 'effort' }, async ($, e, next) => {
+    const done = await next(e)
+    // What the picker set reaches no hook, only the transcript, a moment later.
+    $.clock.after(500, () => void quietly(() => readAnswer($)))
 
     return done
   })

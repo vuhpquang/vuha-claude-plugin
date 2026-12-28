@@ -12,7 +12,8 @@ export type Chip = { isOn: boolean; isEdge: boolean; scope?: string }
 // packet down a stem, a gleam over a bar.
 export type Motion = 'forth' | 'back' | 'down' | 'shine'
 
-export type Seg = { text: string; tone: Tone; isBold?: boolean; chip?: Chip; motion?: Motion; row?: number; isLit?: boolean }
+// `color` is a colour of the theme's that stands in for the tone's.
+export type Seg = { text: string; tone: Tone; color?: string; isBold?: boolean; chip?: Chip; motion?: Motion; row?: number; isLit?: boolean }
 
 // Control characters, and the marks that turn a row's direction: a file's words
 // could use them to steer the terminal or to show other than what they say.
@@ -143,7 +144,12 @@ export const day = (at: number) => {
   return `${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')} ${hour(at)}`
 }
 
-export const tokens = (count: number) => (count >= 1000 ? `${Math.round(count / 1000)}k` : count > 0 ? String(count) : '')
+export const tokens = (count: number) => {
+  if (count >= 999_500) return `${+(count / 1_000_000).toFixed(1)}M`
+  if (count >= 1000) return `${count >= 10_000 ? Math.round(count / 1000) : +(count / 1000).toFixed(1)}k`
+
+  return count > 0 ? String(count) : ''
+}
 
 export const bar = (done: number, total: number, columns: number) => {
   const filled = total === 0 ? 0 : Math.round((done / total) * columns)
