@@ -69,8 +69,20 @@ export type Agent = {
   permission: string
 }
 
-/** An instruction file found where Claude Code looks for one. */
-export type Rule = { path: string; kind: string }
+/** An instruction file found where Claude Code looks for one; `body` is its start. */
+export type Rule = { path: string; kind: string; body?: string }
+
+/** A skill, command or agent the person can use, read from its file on disk. */
+export type CatalogEntry = {
+  /** `superpowers:brainstorming`, or the bare name for one of the person's own. */
+  id: string
+  name: string
+  /** The plugin it belongs to, or '' for one of the person's own. */
+  set: string
+  description: string
+  /** From the project's root or home, as shortPath shows it. */
+  path: string
+}
 
 /** A settings hook event and what is configured on it. */
 export type HookEvent = { event: string; commands: string[] }
@@ -145,8 +157,8 @@ export type View = {
   tab: Tab
   diagram: 'timeline' | 'flow' | 'sequence'
   history: 'chat' | 'runs' | 'resume'
-  /** Index of the open skill; -1 follows the running one, -2 is none. */
-  skill: number
+  /** The open row of the Skills, Agents or Rules tab as `skill:id`, `agent:id` or `rule:path`; '' for none. */
+  open: string
   /** Index of the open message, -1 for none. */
   message: number
   /** The open backlog task's id, or ''. */
@@ -172,6 +184,8 @@ declare module 'claude-code' {
     'mission-control': {
       session: Session
       skills: Skill[]
+      skillCatalog: CatalogEntry[]
+      agentCatalog: CatalogEntry[]
       workflows: Workflow[]
       agents: Agent[]
       rules: Rule[]
