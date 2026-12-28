@@ -1,5 +1,6 @@
 // A session with everything going on at once and long names in every place.
 import { newAgent } from '../hooks/agents'
+import { parseDiff } from '../hooks/diff'
 import { EMPTY_SESSION, EMPTY_VIEW } from '../hooks/observe'
 import { startSkill } from '../hooks/skills'
 import type { Model } from '../hooks/view'
@@ -18,13 +19,13 @@ export const full = (): Model => {
     [...journal, ...[0, 1, 2, 4].map(index => JSON.stringify({ type: 'result', agentId: `w${index}` }))].join('\n'),
     AT - 60000,
   )
-  const agent = (id: string, patch = {}) => ({ ...newAgent({ id, name: `${id} ${LONG}`, type: 'Explore', origin: 'skill: x', runId: '' }, AT - 200000), lastAt: AT, tokens: 51000, lastTool: LONG, ...patch })
+  const agent = (id: string, patch = {}) => ({ ...newAgent({ id, name: `${id} ${LONG}`, type: 'Explore', origin: 'skill: x', runId: '' }, AT - 200000), lastAt: AT, tokens: 51000, lastTool: LONG, model: 'claude-opus-5-6', effort: 'xhigh', ...patch })
 
   return {
     session: { ...EMPTY_SESSION, id: 's', cwd: '/repo/home', goal: LONG, turn: 4, turnStartedAt: AT - 5000, isWorking: true, effort: 'xhigh' },
     usage: {
       model: 'Opus 5.6', totalTokens: 234_200, maxTokens: 1_000_000, percentage: 23, compactsAt: 967_000, costUsd: 1.234, startedAt: AT - 3_800_000,
-      rateLimits: [{ kind: 'five_hour', percentUsed: 10.4 }, { kind: 'seven_day', percentUsed: 82 }],
+      rateLimits: [{ kind: 'five_hour', percentUsed: 10.4 }, { kind: 'seven_day', percentUsed: 82, resetsAt: AT + 3 * 86_400_000 }],
       rows: [
         { name: 'System prompt', tokens: 4200, color: 'promptBorder', kind: 'used' },
         { name: 'System tools', tokens: 30_000, color: 'inactive', kind: 'used' },
@@ -45,6 +46,9 @@ export const full = (): Model => {
     rules: [{ path: LONG, kind: 'Project', body: `${LONG}\n\n${LONG}` }],
     hooks: [{ event: 'PreToolUse', commands: [LONG] }],
     repos: [{ ...newRepo('/repo/home', '/repo/home/.git', AT), isHome: true, branch: LONG, added: 500, files: 3, edits: 1 }, newRepo(`/repo/${LONG}`, '/repo/home/.git', AT)],
+    changes: { root: '/repo/home', note: '', diffs: 1, files: [{ path: `src/${LONG}/a.ts`, status: ' M', added: 3, removed: 1 }, { path: 'new.ts', status: '??', added: 900, removed: 0 }] },
+    diff: { path: 'new.ts', rows: parseDiff(`@@ -1,2 +1,2 @@ ${LONG}\n const a = 1\n-const b = '${LONG}'\n+const b = '${LONG}!'`) },
+    branches: { root: '/repo/home', busy: '', error: LONG, list: [{ name: 'main', remote: null, at: AT }, { name: LONG, remote: null, at: AT - 86_400_000 }, { name: 'feat/x', remote: 'origin/feat/x', at: 0 }] },
     files: [{ path: `/repo/home/${LONG}`, root: '/repo/home', isEdit: true, at: AT }],
     plan: { goal: LONG, steps: [{ title: LONG, status: 'done', note: LONG }, { title: 'Hai', status: 'in_progress' }, ...Array.from({ length: 8 }, (_, index) => ({ title: `Bước ${index} ${LONG}`, status: 'pending' as const }))] },
     backlog: {
@@ -64,5 +68,7 @@ export const full = (): Model => {
     now: AT,
     limits: { stalledMs: 120000, stalledShellMs: 600000, retryCount: 3 },
     reviewLines: 300,
+    contextPercent: 20,
+    prompts: { review: 'Review {target}.', commit: 'Commit.' },
   }
 }

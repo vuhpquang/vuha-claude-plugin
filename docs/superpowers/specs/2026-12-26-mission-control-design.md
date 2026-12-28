@@ -102,6 +102,16 @@ Tab **Plan** có hai phần:
 
 Mod chỉ đọc backlog. **▶ Start** và **+ Add task** điền sẵn prompt vào ô nhập, người dùng tự gửi. Symlink và thư mục nằm ngoài project bị bỏ qua; đọc tối đa 300 task mới nhất. Backlog được đọc lại khi mở tab và sau khi Claude sửa file hoặc chạy lệnh shell.
 
+## Changes, Branches và Agents (0.9.0)
+
+`changes-panel` và `agents-panel` được gộp vào Mission Control rồi gỡ khỏi repo. Không thêm tab: dock 76 cột chỉ vừa tám tab, nên tab **Workspace** có ba mục **Repos**, **Changes**, **Branches**.
+
+- **Branches:** mở bằng cách bấm tên nhánh ở đầu pane. Con trỏ vào ô lọc luôn (nếu ô nhập đang trống), `Enter` chọn nhánh trùng tên, rồi tới nhánh khớp đầu tiên, không có thì tạo mới. Đổi xong quay về tab trước đó. Git từ chối thì lỗi hiện tại chỗ, kèm tên file. Trong mục này các phím tắt đổi tab bị tắt, vì chữ gõ thuộc về ô lọc.
+- **Changes:** đọc lại khi Claude sửa file và mỗi 30 giây khi đang mở. Diff unified do engine vẽ (`Code` với `format: 'diff'`), side by side tự vẽ; diff dài chia trang vì một lần vẽ chỉ chứa 100.000 ký tự. Repo tự khai báo filter trong `.git/config` thì không chạy `git diff`.
+- **Lệnh git:** lệnh mod tự chạy để đọc thì tắt hook, fsmonitor và chương trình ngoài. `switch`, `pull --ff-only`, `fetch --prune` là do người dùng bấm nên chạy như họ tự gõ.
+- **Review, Commit + push, ▶ Run** gửi prompt ngay. `/compact` và các nút của backlog chỉ điền vào ô nhập.
+- **Agents:** model lấy từ kết quả `agent.spawn`, sau đó model và effort lấy từ từng `turn.step`.
+
 ## Code map
 
 Đầu tab **Workspace** là bản đồ của repo vừa được sửa (chưa sửa gì thì repo của session):

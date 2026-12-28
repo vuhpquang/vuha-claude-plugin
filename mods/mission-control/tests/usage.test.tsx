@@ -3,7 +3,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import { segsWidth, tokens } from '../hooks/format'
 import { cellsOf, effortIn, effortSet, toneOf, usageOf } from '../hooks/usage'
 import { bodyRows, headRows, miniRows, rowWidth } from '../hooks/view'
-import type { Row } from '../hooks/view'
+import type { Row } from '../hooks/rows'
 import type { ContextRow } from '../types'
 import { full } from './model'
 

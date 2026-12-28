@@ -1,27 +1,36 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderChildren, RenderElement } from 'claude-code'
 
-import type { CatalogEntry, Message, OtherSession, Repo, Rule, Run, RunKind, Task } from '../types'
+import type { Branches, CatalogEntry, Changes, Message, OtherSession, Repo, Rule, Run, RunKind, Tab, Task } from '../types'
 import { addAgent, callEnded, callStarted, callText, endAgent, errorKeyOf, MAIN, newAgent, openCalls, patchAgent } from './agents'
 import { changedPaths, lightsOf, named, parseTree, plotsOf, TREE } from './atlas'
 import type { AtlasFile, Plot } from './atlas'
 import { CHECKLISTS, compareIds, DEFAULT_STATUSES, EMPTY_BACKLOG, MAX_TASKS, parseChecklist, parseConfig, parseTask } from './backlog'
+import { enterChoice, gitError, MAX_REMOTE_REFS, parseRefs, REF_FORMAT, switchArgs } from './branches'
+import type { Choice } from './branches'
 import { clipText, entryOf, HEAD_LENGTH, installedFolders, plain, RULE_CHARS } from './catalog'
+import { countLines, isUntracked, mergeChanges, parseChanges, parseNumstat } from './changes'
+import { parseDiff } from './diff'
+import type { DiffRow } from './diff'
 import { clip, fitting, flat, scopeOf, segsWidth } from './format'
 import type { Seg, Tone } from './format'
+import { backPatch, branchPatch, changesPatch, filterKey, isShowing } from './git-view'
 import { moves } from './motion'
 import { firstPrompt, HEAD_BYTES, idOf } from './resume'
 import { configuredHooks, EMPTY_SESSION, EMPTY_VIEW, hooksOf, isReview, promptText, rulePlaces, shortPath } from './observe'
 import { parsePlan, PLAN_INPUT_SCHEMA, PLAN_TOOL_DESCRIPTION, PLAN_TOOL_NAME, summary } from './plan'
+import type { Action, Row } from './rows'
 import { addRuns, readRuns, RUNS_KEY } from './runs'
 import { fillSkill, finishSkills, INPUT_SCHEMA, parseReport, reportStep, settleSkills, skillPlaces, startSkill, stepOf, TOOL_DESCRIPTION, TOOL_NAME, typedSkill } from './skills'
-import { alerts, bandLine, bodyRows, hasNews, isLive, headRows, TABS, EXPANDED_ROWS, expandedRows, MINI_ROWS, miniRows } from './view'
-import type { Action, Model, Row } from './view'
+import { alerts, bandLine, bodyRows, contextAlert, hasNews, isLive, headRows, TABS, EXPANDED_ROWS, expandedRows, MINI_ROWS, miniRows } from './view'
+import type { Model } from './view'
 import { effortIn, effortSet, LEVELS, usageOf } from './usage'
 import { addWorkflowAgent, applyJournal, endWorkflow, endWorkflowAgent, nameWorkflow, startWorkflow } from './workflow'
 import { addFile, bringsPrograms, CONFIG_KEYS, folderOf, GIT_ENV, gitIn, newRepo, parseShortstat, parseStatus, touchesOf, upsertRepo } from './workspace'
 
 const PANE = 'mission-control'
+const REVIEW_PROMPT = 'Review {target} in this repo (git diff HEAD, plus untracked files) for bugs. Rank findings by severity, cite file:line, do not edit.'
+const COMMIT_PROMPT = "Commit all uncommitted changes in this repo with a message in the repo's commit convention, then push to the upstream."
 const TOOL = `mcp__mission-control__${TOOL_NAME}`
 const PLAN_TOOL = `mcp__mission-control__${PLAN_TOOL_NAME}`
 const OTHER = 'session:'
@@ -36,6 +45,11 @@ const agentCatalog = atom({ plugin: 'mission-control', key: 'agentCatalog' } as 
 const rules = atom({ plugin: 'mission-control', key: 'rules' } as const, [])
 const hooks = atom({ plugin: 'mission-control', key: 'hooks' } as const, [])
 const repos = atom({ plugin: 'mission-control', key: 'repos' } as const, [])
+const NO_CHANGES: Changes = { root: '', files: [], note: '', diffs: 0 }
+const NO_BRANCHES: Branches = { root: '', list: [], busy: '', error: '' }
+
+const changes = atom({ plugin: 'mission-control', key: 'changes' } as const, NO_CHANGES)
+const branches = atom({ plugin: 'mission-control', key: 'branches' } as const, NO_BRANCHES)
 const files = atom({ plugin: 'mission-control', key: 'files' } as const, [])
 const chat = atom({ plugin: 'mission-control', key: 'chat' } as const, [])
 const plan = atom({ plugin: 'mission-control', key: 'plan' } as const, { goal: null, steps: [] })
@@ -61,8 +75,8 @@ const COLOR: Record<Tone, string | undefined> = {
 const CHIP = { on: { fill: '#ae87f1', hot: '#c4a6f7', ink: '#24252f' }, off: { fill: '#3c3e4f', hot: '#565a75', ink: '#f7f7f1' } } as const
 const LIT = '#d9c4ff'
 
-const paintOf = ({ tone, chip, color = COLOR[tone] }: Seg) => {
-  if (chip === undefined) return color === undefined ? {} : { color }
+const paintOf = ({ tone, chip, fill: behind, color = COLOR[tone] }: Seg) => {
+  if (chip === undefined) return { ...(color === undefined ? {} : { color }), ...(behind === undefined ? {} : { backgroundColor: behind }) }
   const { fill, ink } = chip.isOn ? CHIP.on : CHIP.off
 
   return chip.isEdge ? { color: fill } : { color: (tone === 'normal' ? ink : color) ?? ink, backgroundColor: fill }
@@ -94,7 +108,7 @@ const quietly = async (work: () => Promise<unknown>) => {
 }
 
 // Set from the options as the module registers.
-const config = { showBand: true, motion: true, reviewLines: 300, limits: { stalledMs: 120000, stalledShellMs: 600000, retryCount: 3 } }
+const config = { showBand: true, motion: true, reviewLines: 300, contextPercent: 80, prompts: { review: '', commit: '' }, limits: { stalledMs: 120000, stalledShellMs: 600000, retryCount: 3 } }
 
 // Bookkeeping a reload may lose: the state above is what is drawn.
 const calls = new Map<string, { agentId: string; tool: string }>()
@@ -116,6 +130,9 @@ let isUsageStale = true
 let usageAt = -Infinity
 let modelSeen = ''
 let isTicking = false
+// The open file's diff, read once: too much to pass through the state at each drawing.
+let diff: { path: string; rows: DiffRow[] } = { path: '', rows: [] }
+let isChangesStale = true
 let beatAt = 0
 let gitAt = 0
 
@@ -137,6 +154,9 @@ const model = async ($: EngineInterface): Promise<Model> => ({
   rules: await read($, rules),
   hooks: await read($, hooks),
   repos: await read($, repos),
+  changes: await read($, changes),
+  diff,
+  branches: await read($, branches),
   files: await read($, files),
   chat: await read($, chat),
   plan: await read($, plan),
@@ -149,6 +169,8 @@ const model = async ($: EngineInterface): Promise<Model> => ({
   now: await read($, now),
   limits: config.limits,
   reviewLines: config.reviewLines,
+  contextPercent: config.contextPercent,
+  prompts: config.prompts,
 })
 
 const openOf = (agentId: string) => openCalls([...calls.values()].filter(one => one.agentId === agentId).map(one => one.tool))
@@ -262,7 +284,111 @@ const measure = async ($: EngineInterface) => {
     const diff = await $.process.run([...git, 'diff', 'HEAD', '--shortstat', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all'], { timeoutMs: 10000, env: GIT_ENV }).catch(() => null)
     const found = { ...parseStatus(status.stdout), ...parseShortstat(diff?.exitCode === 0 ? diff.stdout : '') }
     await update($, repos, list => list.map(one => (one.root === root ? { ...one, ...found } : one)))
+    if (known.isHome) isChangesStale = true
   }
+}
+
+// ------------------------------------------------------------- changes and branches
+
+const homeRepo = async ($: EngineInterface) => (await read($, repos)).find(one => one.isHome)
+
+const freshLines = async ($: EngineInterface, path: string) => {
+  const stat = await $.fs.stat(path).catch(() => null)
+  if (stat === null || stat.kind !== 'file' || stat.size > 1024 * 1024) return 0
+
+  return countLines(await $.fs.read(path).catch(() => ''))
+}
+
+const readDiff = async ($: EngineInterface) => {
+  const { file: path } = { ...EMPTY_VIEW, ...(await read($, view)) }
+  const { root, files: list } = await read($, changes)
+  const file = list.find(one => one.path === path)
+  if (file === undefined) {
+    diff = { path: '', rows: [] }
+  } else {
+    const how = ['--no-color', '--no-ext-diff', '--no-textconv']
+    const what = isUntracked(file.status) ? ['--no-index', ...how, '--', '/dev/null', path] : [...how, 'HEAD', '--', path]
+    const found = await $.process.run([...gitIn(root), '--literal-pathspecs', 'diff', ...what], { timeoutMs: 10000, env: GIT_ENV }).catch(() => null)
+    diff = { path, rows: parseDiff((found?.stdout ?? '').slice(0, 1024 * 1024)) }
+  }
+  await update($, changes, one => ({ ...one, diffs: one.diffs + 1 }))
+}
+
+const readChanges = async ($: EngineInterface) => {
+  const home = await homeRepo($)
+  if (home === undefined || home.branch === '') return
+  const { root } = home
+  const git = [...gitIn(root), '--literal-pathspecs']
+  const keys = await $.process.run([...git, ...CONFIG_KEYS], { timeoutMs: 5000, env: GIT_ENV }).catch(() => null)
+  if (bringsPrograms(keys?.exitCode, keys?.stdout ?? '')) {
+    await update($, changes, () => ({ ...NO_CHANGES, root, note: 'Repo này tự khai báo filter trong .git/config, nên mod không chạy git diff ở đây.' }))
+
+    return
+  }
+  const [status, stats] = await Promise.all([
+    $.process.run([...git, 'status', '--porcelain=v1', '-z', '-uall', '--ignore-submodules=all'], { timeoutMs: 10000, env: GIT_ENV }).catch(() => null),
+    $.process.run([...git, 'diff', '--numstat', '-z', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all', 'HEAD'], { timeoutMs: 10000, env: GIT_ENV }).catch(() => null),
+  ])
+  if (status?.exitCode !== 0) {
+    await update($, changes, () => ({ ...NO_CHANGES, root, note: `git status không chạy được: ${gitError(status?.stderr ?? '')}` }))
+
+    return
+  }
+  const entries = parseChanges(status.stdout)
+  const fresh = await Promise.all(entries.filter(one => isUntracked(one.status)).slice(0, 50).map(async one => [one.path, await freshLines($, `${root}/${one.path}`)] as const))
+  await update($, changes, one => ({ ...one, root, note: '', files: mergeChanges(entries, parseNumstat(stats?.stdout ?? ''), new Map(fresh)).slice(0, 500) }))
+  await readDiff($)
+}
+
+const readBranches = async ($: EngineInterface) => {
+  const home = await homeRepo($)
+  if (home === undefined || home.branch === '') return
+  const git = [...gitIn(home.root), 'for-each-ref', '--sort=-committerdate', REF_FORMAT]
+  const [locals, remotes] = await Promise.all([
+    $.process.run([...git, 'refs/heads'], { timeoutMs: 10000, env: GIT_ENV }).catch(() => null),
+    $.process.run([...git, `--count=${MAX_REMOTE_REFS}`, 'refs/remotes'], { timeoutMs: 10000, env: GIT_ENV }).catch(() => null),
+  ])
+  await update($, branches, one => ({ ...one, root: home.root, list: parseRefs(`${locals?.stdout ?? ''}\n${remotes?.stdout ?? ''}`) }))
+}
+
+// What the person asked for by a press runs as they would run it, hooks and all.
+// Resolves to whether git did it; what it refused stands in the list.
+const runGit = async ($: EngineInterface, busy: 'switch' | 'fetch' | 'pull', args: string[], timeoutMs: number) => {
+  const root = (await homeRepo($))?.root
+  if (root === undefined || (await read($, branches)).busy !== '') return false
+  await update($, branches, one => ({ ...one, busy, error: '' }))
+  const done = await $.process.run(['git', '-C', root, ...args], { timeoutMs, env: { GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' } }).catch((reason: unknown) => String(reason))
+  const error = typeof done === 'string' ? done : done.exitCode === 0 ? '' : gitError(done.stderr, done.stdout)
+  await update($, branches, (one): Branches => ({ ...one, busy: '', error }))
+  stale.add(root)
+  gitAt = 0
+
+  return error === ''
+}
+
+const switchTo = async ($: EngineInterface, choice: Choice) => {
+  const home = await homeRepo($)
+  if (home === undefined) return
+  const isCurrent = !choice.isNew && choice.remote === null && choice.name === home.branch
+  if (!isCurrent) {
+    if (!(await runGit($, 'switch', switchArgs(choice), 30000))) return
+    await update($, repos, list => list.map(one => (one.root === home.root ? { ...one, branch: choice.name, ahead: 0, behind: 0 } : one)))
+    $.ui.toast(choice.isNew ? `Đã tạo và chuyển sang ${choice.name}` : `Đã chuyển sang ${choice.name}`)
+  }
+  const shown = { ...EMPTY_VIEW, ...(await read($, view)) }
+  await act($, { kind: 'view', patch: { ...backPatch(shown), ...(isInline && shown.back !== null ? { isExpanded: shown.back.isExpanded } : {}) } })
+}
+
+// Enter in the field that narrows the list.
+const pick = async ($: EngineInterface, value: string) => {
+  const choice = enterChoice((await read($, branches)).list, value)
+  if (choice !== null) await switchTo($, choice)
+}
+
+const remoteGit = async ($: EngineInterface, verb: 'fetch' | 'pull') => {
+  const isDone = await runGit($, verb, verb === 'pull' ? ['pull', '--ff-only'] : ['fetch', '--prune'], 120000)
+  if (isDone) $.ui.toast(verb === 'pull' ? 'Đã pull.' : 'Đã fetch.')
+  await readBranches($)
 }
 
 // ------------------------------------------------------------- workflows
@@ -327,6 +453,12 @@ const watchUsage = async ($: EngineInterface, at: number) => {
   isUsageStale = false
   usageAt = at
   await readUsage($)
+  const full = contextAlert(await model($))
+  if (full === null) noted.delete('context')
+  else if (!noted.has('context')) {
+    noted.add('context')
+    $.ui.toast(`Context · ${full.text}`, { timeoutMs: 8000 })
+  }
 }
 
 // ------------------------------------------------------------- the clock
@@ -436,6 +568,10 @@ const tick = async ($: EngineInterface) => {
       await quietly(() => chart($))
     }
     await quietly(() => watchUsage($, at))
+    if (isChangesStale && isShowing(before.view, 'changes')) {
+      isChangesStale = false
+      await quietly(() => readChanges($))
+    }
     if (isBacklogStale) {
       isBacklogStale = false
       await quietly(() => readBacklog($))
@@ -445,6 +581,9 @@ const tick = async ($: EngineInterface) => {
       // At rest the session's time still moves, twice a minute.
       await update($, now, () => at)
       await quietly(() => beat($, at))
+      // Files change outside this session too.
+      const home = before.repos.find(one => one.isHome)
+      if (home !== undefined && isShowing(before.view, 'changes') && (await isShown($))) stale.add(home.root)
     }
     if (!isLive) return
     for (const alert of alerts({ ...before, now: at })) {
@@ -657,11 +796,30 @@ const rowsFor = (isExpanded: boolean) => (isExpanded ? EXPANDED_ROWS : MINI_ROWS
 
 const act = async ($: EngineInterface, action: Action) => {
   if (action.kind === 'view') {
-    if (action.patch.tab === 'plan') isBacklogStale = true
-    await update($, view, one => ({ ...one, ...action.patch }))
-    if (action.patch.isExpanded !== undefined) await $.ui.open({ id: PANE, title: 'Mission Control', rows: rowsFor(action.patch.isExpanded) })
+    const { patch } = action
+    if (patch.tab === 'plan') isBacklogStale = true
+    if (patch.tab === 'workspace') isChangesStale = true
+    const isElsewhere = patch.tab !== undefined || patch.workspace !== undefined
+    const shown = await update($, view, one => ({ ...EMPTY_VIEW, ...one, ...(isElsewhere ? { filter: '', visits: (one.visits ?? 0) + 1 } : {}), ...patch }))
+    if (patch.isExpanded !== undefined) await $.ui.open({ id: PANE, title: 'Mission Control', rows: rowsFor(patch.isExpanded) })
     const at = await $.clock.now()
     await update($, now, () => at)
+    if (patch.workspace === 'branches') {
+      // A click leaves the keys with the prompt: what is typed next belongs in the field.
+      await quietly(() => openPane($))
+      await quietly(() => $.ui.focus({ requestId: PANE, key: filterKey(shown) }))
+      await quietly(() => readBranches($))
+    }
+    if (patch.workspace === 'changes') {
+      isChangesStale = false
+      await quietly(() => readChanges($))
+    } else if (patch.file !== undefined) await quietly(() => readDiff($))
+  } else if (action.kind === 'switch') {
+    await switchTo($, action.choice)
+  } else if (action.kind === 'git') {
+    await remoteGit($, action.verb)
+  } else if (action.kind === 'send') {
+    await $.prompt.submit({ text: action.text, asUser: true })
   } else if (action.kind === 'fill') {
     await $.prompt.fill({ text: action.text })
   } else {
@@ -674,6 +832,17 @@ const act = async ($: EngineInterface, action: Action) => {
 // that is not shown, so /mc brings it up and the row above the prompt stays.
 const isShown = async ($: EngineInterface) => (await $.ui.panes()).some(one => one.id === PANE && one.isPlaced)
 
+const openPane = async ($: EngineInterface) => {
+  const at = await $.clock.now()
+  await update($, now, () => at)
+
+  return $.ui.open({ id: PANE, title: 'Mission Control', focus: true, rows: rowsFor((await read($, view)).isExpanded) })
+}
+
+// `/mc changes`, `/mc branches` or a tab's name: where to open the pane.
+const placeOf = (word: string, state: Model) =>
+  word === 'changes' ? changesPatch : word === 'branches' || word === 'branch' ? (isShowing(state.view, 'branches') ? {} : branchPatch(state)) : TABS.some(one => one.id === word) ? { tab: word as Tab } : null
+
 // A session takes an MCP tool's result as words alone; any other shape reaches
 // the model as an error.
 const said = (text: string) => ({ result: text, text })
@@ -682,6 +851,8 @@ export const register: Register = (on, options) => {
   config.showBand = options.showBand !== false
   config.motion = options.motion !== false
   config.reviewLines = numberOr(options.reviewLines, 300)
+  config.contextPercent = numberOr(options.contextPercent, 80)
+  config.prompts = { review: String(options.reviewPrompt ?? '').trim() || REVIEW_PROMPT, commit: String(options.commitPrompt ?? '').trim() || COMMIT_PROMPT }
   config.limits = {
     stalledMs: numberOr(options.stalledSeconds, 120) * 1000,
     stalledShellMs: numberOr(options.stalledShellSeconds, 600) * 1000,
@@ -692,7 +863,7 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     const started = await next(e)
-    await $.command.register({ name: 'mc', description: 'Mission Control: show or hide the pane, or pin a repo', argumentHint: '[add|remove <path>]' })
+    await $.command.register({ name: 'mc', description: 'Mission Control: show or hide the pane, open it at a tab, or pin a repo', argumentHint: '[changes|branches|<tab>|add <path>|remove <path>]' })
     await $.tool.register({ name: TOOL_NAME, description: TOOL_DESCRIPTION, inputSchema: INPUT_SCHEMA, isDeferred: false, isConcurrencySafe: true })
     await $.tool.register({ name: PLAN_TOOL_NAME, description: PLAN_TOOL_DESCRIPTION, inputSchema: PLAN_INPUT_SCHEMA, isDeferred: false })
     await quietly(async () => {
@@ -700,6 +871,8 @@ export const register: Register = (on, options) => {
       const isFirst = (await read($, session)).id === ''
       if (options.openOnStart !== false && isFirst && e.isInteractive) await $.ui.open({ id: PANE, title: 'Mission Control', rows: MINI_ROWS })
     })
+    // A git command cut short by a reload is not running any more.
+    await quietly(() => update($, branches, (one): Branches => ({ ...one, busy: '' })))
     await load($)
     $.clock.every(1000, () => void quietly(() => tick($)))
 
@@ -719,6 +892,8 @@ export const register: Register = (on, options) => {
       await update($, chat, () => [])
       await update($, plan, () => ({ goal: null, steps: [] }))
       await update($, files, () => [])
+      await update($, changes, () => NO_CHANGES)
+      await update($, branches, () => NO_BRANCHES)
       await update($, view, () => EMPTY_VIEW)
     })
 
@@ -765,7 +940,7 @@ export const register: Register = (on, options) => {
       }
       // A finished agent that takes a step was resumed.
       await update($, agents, list =>
-        patchAgent(list, id, one => ({ ...one, status: 'running', endedAt: 0, lastAt: at, permission: '' })),
+        patchAgent(list, id, one => ({ ...one, status: 'running', endedAt: 0, lastAt: at, permission: '', model: e.model, effort: String(e.effort ?? '') })),
       )
     })
     const stream = next(e)
@@ -879,7 +1054,7 @@ export const register: Register = (on, options) => {
       const skill = (await read($, skills)).findLast(one => one.status === 'running')
       const origin = flow !== undefined ? `workflow: ${flow.name}` : skill !== undefined ? `skill: ${skill.name}` : ''
       await update($, agents, list =>
-        addAgent(list, newAgent({ id, name: e.name ?? e.description, type: e.subagentType, origin, runId: run?.runId ?? '' }, at)),
+        addAgent(list, { ...newAgent({ id, name: e.name ?? e.description, type: e.subagentType, origin, runId: run?.runId ?? '' }, at), model: started.model }),
       )
     })
 
@@ -960,21 +1135,28 @@ export const register: Register = (on, options) => {
 
       return { text: `Đã ghim ${root.split('/').at(-1) ?? root}.` }
     }
-    if (verb !== '') return { text: 'Usage: /mc, /mc add <path>, /mc remove <path>' }
+    if (verb !== '') {
+      const patch = rest.length > 0 ? null : placeOf(verb, await model($))
+      if (patch === null) return { text: 'Usage: /mc, /mc changes, /mc branches, /mc <tab>, /mc add <path>, /mc remove <path>' }
+      const placed = await openPane($)
+      await act($, { kind: 'view', patch: { ...patch, ...(isInline ? { isExpanded: true } : {}) } })
+
+      return { text: placed.isPlaced ? 'Mission Control open.' : `Pane chưa hiện được: ${placed.reason}` }
+    }
     if (await isShown($)) {
       await $.ui.close({ id: PANE })
 
       return { text: 'Mission Control closed.' }
     }
-    const at = await $.clock.now()
-    await update($, now, () => at)
-    const opened = await $.ui.open({ id: PANE, title: 'Mission Control', focus: true, rows: rowsFor((await read($, view)).isExpanded) })
+    const opened = await openPane($)
 
     return { text: opened.isPlaced ? 'Mission Control open. Phím O P W H S F A R (hoặc 1-8) đổi tab, Esc về ô nhập.' : `Pane chưa hiện được: ${opened.reason}` }
   })
 
   // A Button's own `hotkey` would draw its digit a second time.
   on('ui.key', { component: 'Pane', requestId: PANE, key: ['1', '2', '3', '4', '5', '6', '7', '8', 'o', 'p', 'w', 'h', 's', 'f', 'a', 'r'] }, async ($, e, next) => {
+    // There the letters go into the field that narrows the list.
+    if (isShowing({ ...EMPTY_VIEW, ...(await read($, view)) }, 'branches')) return next(e)
     const tab = TABS[Number(e.key) - 1] ?? TABS.find(one => one.letter.toLowerCase() === e.key)
     if (tab === undefined) return next(e)
     await act($, { kind: 'view', patch: isInline ? { tab: tab.id, isExpanded: true } : { tab: tab.id } })
@@ -988,20 +1170,23 @@ export const register: Register = (on, options) => {
     const below = await next(e)
     if (!config.showBand || e.props.hasSurvey || (await isShown($))) return below
     const state = await model($)
-    const segs = bandLine(state, Math.max(20, (e.props.bodyColumns ?? 80) - 2))
+    const isFull = contextAlert(state) !== null
+    const segs = bandLine(state, Math.max(20, (e.props.bodyColumns ?? 80) - (isFull ? 16 : 6)))
     if (segs === null) return below
     const elements = $.ui.resolve(e)
-    const { Box, Text } = elements
+    const { Box, Button, Text } = elements
     // The mobile apps draw no Client.
     const Client = 'Client' in elements ? elements.Client : null
     const isMoving = Client !== null && config.motion && isLive(state) && segs.some(moves)
 
     return (
       <Box flexDirection="column">
-        <Box paddingX={1}>
+        <Box paddingX={1} gap={1}>
           {isMoving && Client !== null
             ? <Client key="band" module="./moving.tsx" height={1} props={{ segs: segs.map(one => ({ ...one, paint: paintOf(one) })), lit: LIT }} />
             : <Text wrap="truncate-end">{segs.map(one => <Text {...paintOf(one)} dimColor={one.tone === 'dim'} bold={one.isBold ?? false}>{one.text}</Text>)}</Text>}
+          {isFull ? <Button key="band-compact" plain onPress={() => act($, { kind: 'fill', text: '/compact ' })}><Text color="warning">/compact</Text></Button> : null}
+          <Button key="band-open" plain onPress={() => openPane($)}><Text dimColor>/mc</Text></Button>
         </Box>
         {below}
       </Box>
@@ -1012,6 +1197,8 @@ export const register: Register = (on, options) => {
     const elements = $.ui.resolve(e)
     const { Box, Button, Text } = elements
     const Client = 'Client' in elements ? elements.Client : null
+    const Code = 'Code' in elements ? elements.Code : null
+    const Input = 'Input' in elements ? elements.Input : null
     const columns = e.props.bodyColumns
     const state = await model($)
     isInline = e.props.placement === 'inline'
@@ -1047,10 +1234,26 @@ export const register: Register = (on, options) => {
       return <Client key="map" module="./map.tsx" width={columns} height={rows + 1} props={{ plots: named(plots, lights), lights, columns, rows, isLive: canMove }} />
     }
     const draw = (part: string) => (row: Row, y: number) => (
-      <Box flexDirection="row" height={row[0]?.map === undefined ? 1 : row[0].map.rows + 1} flexShrink={0}>
+      <Box flexDirection="row" {...(row[0]?.code !== undefined || row[0]?.input !== undefined ? {} : { height: row[0]?.map === undefined ? 1 : row[0].map.rows + 1 })} flexShrink={0}>
         {row.map((item, x) => {
           const { action } = item
           if (item.map !== undefined) return drawMap(item.map)
+          if (item.code !== undefined) {
+            return Code === null ? <Text>{item.code.source}</Text> : <Box width={columns}><Code format="diff" source={item.code.source} path={item.code.path} /></Box>
+          }
+          if (item.input !== undefined) {
+            return Input === null ? <Text dimColor>Ô lọc chỉ có trong terminal và app desktop.</Text> : (
+              <Input
+                key={item.input.key}
+                label="Lọc"
+                placeholder={item.input.placeholder}
+                submitLabel="chọn"
+                autoFocus
+                onInput={(value: string) => void quietly(() => update($, view, one => ({ ...one, filter: value })))}
+                onSubmit={(value: string) => void quietly(() => pick($, value))}
+              />
+            )
+          }
           if (action === undefined) return pieces(item.segs, `${part}-${y}-${x}`)
           const key = item.key ?? ''
           // A button holds no moving part: the mark at its start stands before it.

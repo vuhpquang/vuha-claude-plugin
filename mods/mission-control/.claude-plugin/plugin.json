@@ -1,7 +1,7 @@
 {
   "name": "mission-control",
-  "version": "0.8.0",
-  "description": "A pane that shows what the session is doing: model, effort and context window, plan and backlog, skills and their steps, workflow phases, agents, alerts, repos, chat, rules and hooks",
+  "version": "0.9.0",
+  "description": "A pane that shows what the session is doing: model, effort and context window, plan and backlog, uncommitted changes and branches, skills and their steps, workflow phases, agents, alerts, repos, chat, rules and hooks",
   "author": {
     "name": "vu.ha"
   },
@@ -16,7 +16,7 @@
     "showBand": {
       "type": "boolean",
       "title": "Show the summary above the prompt",
-      "description": "One line with the running skill, workflow, agents and alerts while the pane is closed.",
+      "description": "One line with the model, the context and what is running, while the pane is closed.",
       "default": true
     },
     "motion": {
@@ -48,6 +48,24 @@
       "title": "Suggest a review after (changed lines)",
       "description": "Suggest /code-review when a repository in the workspace has more changed lines than this; 0 turns it off.",
       "default": 300
+    },
+    "contextPercent": {
+      "type": "number",
+      "title": "Context alert at (%)",
+      "description": "Alert and offer /compact when this much of the context window is used; 0 turns it off.",
+      "default": 80
+    },
+    "reviewPrompt": {
+      "type": "string",
+      "title": "Review prompt",
+      "description": "What the Review button asks Claude; {target} becomes 'the uncommitted changes' or the selected file.",
+      "default": "Review {target} in this repo (git diff HEAD, plus untracked files) for correctness bugs, risky behaviour changes and convention breaks. Rank findings by severity, cite file:line, and do not edit anything."
+    },
+    "commitPrompt": {
+      "type": "string",
+      "title": "Commit + push prompt",
+      "description": "What the Commit + push button asks Claude, e.g. to use your own commit skill instead.",
+      "default": "Commit and push all uncommitted changes in this repo. Write the message in the repo's commit convention (check commitlint.config.js and recent git log), put the Jira key from the branch name in it when the branch has one, stage everything relevant (never secrets or build output), run the repo's lint first when it has a fast one, then push to the branch's upstream (set it with -u if missing). Report the commit hash and the push result."
     }
   }
 }

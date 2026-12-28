@@ -105,7 +105,7 @@ test('repos: paths of calls, git output, worktrees under their main checkout', (
   expect(touchesOf('Edit', { file_path: '/r/a.ts' })).toEqual([{ path: '/r/a.ts', isEdit: true, isFile: true }])
   expect(touchesOf('Bash', { command: 'cd "/a b" && git -C /c status; cat /etc/x' }).map(one => one.path)).toEqual(['/a b', '/c'])
   expect(touchesOf('Read', { file_path: 'relative.ts' })).toEqual([])
-  expect(parseStatus('# branch.oid 1234567890\n# branch.head main\n1 .M x\n? y\n')).toEqual({ branch: 'main', files: 2 })
+  expect(parseStatus('# branch.oid 1234567890\n# branch.head main\n# branch.ab +2 -1\n1 .M x\n? y\n')).toEqual({ branch: 'main', ahead: 2, behind: 1, files: 2 })
   expect(parseStatus('# branch.oid 1234567890\n# branch.head (detached)\n').branch).toBe('1234567')
   expect(parseShortstat(' 3 files changed, 12 insertions(+), 1 deletion(-)')).toEqual({ added: 12, removed: 1 })
   expect(parseShortstat('')).toEqual({ added: 0, removed: 0 })

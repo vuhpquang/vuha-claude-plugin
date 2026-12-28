@@ -19,9 +19,10 @@ for (const { id } of TABS) {
     const state: Record<string, unknown> = { ...full() }
     on('state.get', (_, e) => ({ value: { value: state[(e as unknown as { key: string }).key], version: 1 } }))
     for (const [placement, columns] of [['dock', 85], ['dock', 28], ['inline', 72]] as const) {
-      for (const diagram of id === 'workflow' ? (['timeline', 'flow', 'sequence'] as const) : (['timeline'] as const)) {
+      for (const diagram of id === 'workflow' || id === 'workspace' ? (['timeline', 'flow', 'sequence'] as const) : (['timeline'] as const)) {
         const base = full()
-        state.view = { ...base.view, tab: id, diagram, isExpanded: true }
+        const workspace = ({ timeline: 'repos', flow: 'changes', sequence: 'branches' } as const)[diagram]
+        state.view = { ...base.view, tab: id, diagram, workspace, file: 'new.ts', isExpanded: true }
         const ui = await $.ui.mount(pane(columns, placement))
         if ((await ui.find({ key: `tab-${id}` })) === undefined) throw new Error(`nothing drawn: ${placement} ${columns} ${diagram}`)
         await ui.unmount()

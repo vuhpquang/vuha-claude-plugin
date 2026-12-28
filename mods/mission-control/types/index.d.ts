@@ -59,6 +59,9 @@ export type Agent = {
   endedAt: number
   tokens: number
   lastTool: string
+  /** The id of the model it runs on, and how hard that thinks; from its latest request. */
+  model?: string
+  effort?: string
   lastAt: number
   isInShell: boolean
   /** Inside a call that waits on others: an agent, a workflow, the person. */
@@ -82,6 +85,8 @@ export type CatalogEntry = {
   description: string
   /** From the project's root or home, as shortPath shows it. */
   path: string
+  /** The model an agent's file names. */
+  model?: string
 }
 
 /** A settings hook event and what is configured on it. */
@@ -97,11 +102,45 @@ export type Repo = {
   removed: number
   /** Changed files; -1 while not measured. */
   files: number
+  /** Commits its upstream lacks, and those it lacks of its upstream. */
+  ahead?: number
+  behind?: number
   reads: number
   edits: number
   isHome: boolean
   isPinned: boolean
   at: number
+}
+
+/** An uncommitted file; `status` is git's two letters (`M `, ` M`, `??`). */
+export type FileChange = { path: string; status: string; added: number; removed: number }
+
+/** The uncommitted files of the session's repository. */
+export type Changes = {
+  /** The repository they were read in; '' before the first read. */
+  root: string
+  files: FileChange[]
+  /** Why there is no list, or ''. */
+  note: string
+  /** How many diffs were read: their rows are kept outside the state, and this draws them. */
+  diffs: number
+}
+
+export type BranchRef = {
+  name: string
+  /** `origin/feat/x` for a branch only a remote has; null for a local one. */
+  remote: string | null
+  /** When its last commit was made. */
+  at: number
+}
+
+export type Branches = {
+  /** The repository they were read in; '' before the first read. */
+  root: string
+  list: BranchRef[]
+  busy: '' | 'switch' | 'fetch' | 'pull'
+  /** What git last refused, or ''. */
+  error: string
 }
 
 export type RecentFile = { path: string; root: string; isEdit: boolean; at: number }
@@ -167,6 +206,20 @@ export type View = {
   isDoneShown: boolean
   /** Above the prompt the pane is a few lines; true once a tab was opened there. */
   isExpanded: boolean
+  /** What the Workspace tab shows. */
+  workspace: 'repos' | 'changes' | 'branches'
+  /** Where the branch list was opened from, to go back to. */
+  back: { tab: Tab; isExpanded: boolean } | null
+  /** The changed file whose diff is open, or ''. */
+  file: string
+  /** The diff has old and new side by side. */
+  isSplit: boolean
+  /** The page of the open diff. */
+  page: number
+  /** What the branch list is narrowed to. */
+  filter: string
+  /** How many times the view changed place: a field keeps its text for as long as its key stays. */
+  visits: number
 }
 
 export type Session = {
@@ -191,7 +244,12 @@ export type ContextRow = {
 }
 
 /** A rate-limit window: `five_hour`, `seven_day`. */
-export type RateWindow = { kind: string; percentUsed: number }
+export type RateWindow = {
+  kind: string
+  percentUsed: number
+  /** When it starts over, in milliseconds. */
+  resetsAt?: number
+}
 
 /** The model, its context window by category, and what the session has used. */
 export type Usage = {
@@ -223,6 +281,8 @@ declare module 'claude-code' {
       rules: Rule[]
       hooks: HookEvent[]
       repos: Repo[]
+      changes: Changes
+      branches: Branches
       files: RecentFile[]
       chat: Message[]
       plan: Plan

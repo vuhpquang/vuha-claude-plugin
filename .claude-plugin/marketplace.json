@@ -8,11 +8,6 @@
   },
   "plugins": [
     {
-      "name": "agents-panel",
-      "source": "./mods/agents-panel",
-      "description": "A pane listing your project, user and plugin subagents, each with a run button"
-    },
-    {
       "name": "mr-panel",
       "source": "./mods/mr-panel",
       "description": "A pane listing your open GitLab merge requests and the ones waiting for your review"
@@ -21,11 +16,6 @@
       "name": "branch-bar",
       "source": "./mods/branch-bar",
       "description": "VS Code style branch row above the prompt: click the branch to switch (with filter, remote branches, create new), click sync to pull"
-    },
-    {
-      "name": "changes-panel",
-      "source": "./mods/changes-panel",
-      "description": "A pane with the repo's uncommitted changes and their diff, plus Review and Commit + push buttons"
     },
     {
       "name": "restart",
@@ -55,7 +45,7 @@
     {
       "name": "mission-control",
       "source": "./mods/mission-control",
-      "description": "A pane that shows what the session is doing: model, effort and the context window by category, Claude's plan and the repo's backlog, skills and their steps, workflow phases as timeline, flow or sequence, agents, alerts, repos, chat, run times, rules and hooks"
+      "description": "A pane that shows what the session is doing: model, effort and the context window by category, Claude's plan and the repo's backlog, uncommitted changes with their diff and Review and Commit + push buttons, a branch picker, skills and their steps, workflow phases as timeline, flow or sequence, agents with a run button, alerts, repos, chat, run times, rules and hooks"
     },
     {
       "name": "vuha-toolkit",

@@ -1,6 +1,7 @@
 import type { SessionUsage } from 'claude-code'
 
 import type { ContextRow, RateWindow, Usage } from '../types'
+import { clip } from './format'
 import type { Tone } from './format'
 
 export const LEVELS: readonly string[] = ['low', 'medium', 'high', 'xhigh', 'max']
@@ -25,6 +26,15 @@ const WINDOWS: Record<string, string> = { five_hour: '5h', seven_day: '7d' }
 
 export const windowLabel = ({ kind, percentUsed }: RateWindow) => `${WINDOWS[kind] ?? kind} ${Math.round(percentUsed)}%`
 
+// `claude-opus-5-6` as people say it; any other id as it is.
+export const modelName = (id: string) => {
+  const found = /claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?!\d)/.exec(id)
+  if (found === null) return clip(id, 24)
+  const [, family = '', major = '', minor] = found
+
+  return `${family.slice(0, 1).toUpperCase()}${family.slice(1)} ${major}${minor === undefined ? '' : `.${minor}`}`
+}
+
 // The context window and the rate limits alike.
 export const toneOf = (percent: number): Tone => (percent >= 80 ? 'bad' : percent >= 50 ? 'warn' : 'ok')
 
@@ -40,7 +50,11 @@ export const usageOf = ({ startedAt, context, rateLimits, cost }: SessionUsage, 
     compactsAt: breakdown?.isAutoCompactEnabled === true ? (breakdown.autoCompactThreshold ?? null) : null,
     rows: (breakdown?.categories ?? []).flatMap(({ name, tokens, color, kind }): ContextRow[] => (kind === 'deferred' ? [] : [{ name, tokens, color, kind }])),
     costUsd: cost?.usd ?? null,
-    rateLimits: rateLimits.map(({ kind, percentUsed }) => ({ kind, percentUsed })),
+    rateLimits: rateLimits.map(({ kind, percentUsed, resetsAt }) => {
+      const at = Date.parse(resetsAt ?? '')
+
+      return Number.isNaN(at) ? { kind, percentUsed } : { kind, percentUsed, resetsAt: at }
+    }),
     startedAt,
   }
 }

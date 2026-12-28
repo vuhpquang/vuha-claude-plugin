@@ -17,6 +17,8 @@ export const newAgent = (fields: Pick<Agent, 'id' | 'name' | 'type' | 'origin' |
   errorKey: '',
   errorCount: 0,
   permission: '',
+  model: '',
+  effort: '',
 })
 
 // Finished agents make room first; one that still runs is never dropped.

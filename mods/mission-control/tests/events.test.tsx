@@ -17,7 +17,10 @@ test('events pass through untouched and the pane shows what they said', async ($
   mock.env(on, { HOME: '/u' })
   on('fs.exists', (_, e) => ({ value: e.path === '/u/.claude/skills/fix/SKILL.md' }))
   on('fs.read', () => ({ value: '1. Đọc code\n2. Viết test' }))
-  on('agent.spawn', () => ({ model: 'm', agentId: 'a1' }))
+  on('agent.spawn', () => ({ model: 'claude-haiku-5-5', agentId: 'a1' }))
+  on('turn.step', async function* (_, e) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: null } as never
+  })
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
 
   expect(await $.turn.start({ text: 'sửa lỗi này', turnId: 't1' })).toEqual({ turnId: 't1' })
@@ -44,6 +47,13 @@ test('events pass through untouched and the pane shows what they said', async ($
   await ui.press({ key: 'tab-overview' })
   expect(await ui.find({ type: 'Text', text: /step 2\/2/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /tìm chỗ lỗi/ })).toBeDefined()
+  // An agent shows the model it was given, then what each request really runs on.
+  await ui.press({ key: 'tab-agents' })
+  expect(await ui.find({ type: 'Text', text: /Haiku 5\.5 · skill: fix/ })).toBeDefined()
+  const stream = $.turn.step({ turnId: 't2', index: 0, model: 'claude-sonnet-5-6', messageCount: 1, effort: 'low', agentId: 'a1' } as never)
+  for await (const _ of stream) void _
+  await stream.result
+  expect(await ui.find({ type: 'Text', text: /Sonnet 5\.6 low · skill: fix/ })).toBeDefined()
   await ui.press({ key: 'tab-skills' })
   expect(await ui.find({ type: 'Text', text: /Viết test/ })).toBeDefined()
   await ui.press({ key: 'tab-history' })

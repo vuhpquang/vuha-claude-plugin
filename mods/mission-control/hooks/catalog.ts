@@ -45,6 +45,7 @@ export const entryOf = (text: string, file: string, set: string, path: string, k
     set,
     description: clip(flat(meta.description ?? ''), DESCRIPTION_CHARS),
     path,
+    ...(kind === 'agent' && meta.model ? { model: clip(flat(meta.model), 40) } : {}),
   }
 }
 

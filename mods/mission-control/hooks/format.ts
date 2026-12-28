@@ -12,8 +12,8 @@ export type Chip = { isOn: boolean; isEdge: boolean; scope?: string }
 // packet down a stem, a gleam over a bar.
 export type Motion = 'forth' | 'back' | 'down' | 'shine'
 
-// `color` is a colour of the theme's that stands in for the tone's.
-export type Seg = { text: string; tone: Tone; color?: string; isBold?: boolean; chip?: Chip; motion?: Motion; row?: number; isLit?: boolean }
+// `color` is a colour of the theme's that stands in for the tone's, `fill` one behind the text.
+export type Seg = { text: string; tone: Tone; color?: string; fill?: string; isBold?: boolean; chip?: Chip; motion?: Motion; row?: number; isLit?: boolean }
 
 // Control characters, and the marks that turn a row's direction: a file's words
 // could use them to steer the terminal or to show other than what they say.
@@ -21,8 +21,10 @@ const CONTROL = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u20
 
 export const hasControl = (text: string) => text.search(CONTROL) >= 0
 
+export const bare = (text: string) => text.replace(CONTROL, '')
+
 export const seg = (raw: string, tone: Tone = 'normal', isBold = false): Seg => {
-  const text = raw.replace(CONTROL, '')
+  const text = bare(raw)
 
   return isBold ? { text, tone, isBold } : { text, tone }
 }
@@ -103,6 +105,29 @@ export const line = (left: readonly Seg[], columns: number, right: readonly Seg[
   return [...start, seg(' '.repeat(Math.max(0, columns - endWidth - segsWidth(start)))), ...end]
 }
 
+// Cut anywhere, for text whose spaces matter.
+export const foldSegs = (segs: readonly Seg[], columns: number): Seg[][] => {
+  const rows: Seg[][] = [[]]
+  let left = columns
+  for (const one of segs) {
+    let text = ''
+    for (const char of one.text) {
+      const size = cell(char)
+      if (size > left) {
+        if (text !== '') rows.at(-1)?.push({ ...one, text })
+        rows.push([])
+        text = ''
+        left = columns
+      }
+      text += char
+      left -= size
+    }
+    if (text !== '') rows.at(-1)?.push({ ...one, text })
+  }
+
+  return rows
+}
+
 export const wrap = (text: string, columns: number, maxLines = 40): string[] => {
   const out: string[] = []
   for (const paragraph of text.normalize('NFC').split('\n')) {
@@ -143,6 +168,19 @@ export const day = (at: number) => {
 
   return `${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')} ${hour(at)}`
 }
+
+export const ago = (ms: number) => {
+  const minutes = Math.floor(ms / 60000)
+  if (minutes < 1) return 'vừa xong'
+  if (minutes < 60) return `${minutes} phút trước`
+  const days = Math.floor(minutes / 1440)
+  if (days < 1) return `${Math.floor(minutes / 60)} giờ trước`
+
+  return days < 30 ? `${days} ngày trước` : days < 365 ? `${Math.floor(days / 30)} tháng trước` : `${Math.floor(days / 365)} năm trước`
+}
+
+// The hour alone for one of the same day.
+export const moment = (at: number, now: number) => (new Date(at).toDateString() === new Date(now).toDateString() ? hour(at) : day(at))
 
 export const tokens = (count: number) => {
   if (count >= 999_500) return `${+(count / 1_000_000).toFixed(1)}M`

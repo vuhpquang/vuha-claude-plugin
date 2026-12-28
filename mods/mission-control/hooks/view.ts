@@ -1,17 +1,21 @@
 import type {
-  Agent, Backlog, CatalogEntry, HookEvent, Message, OtherSession, PastSession, Plan, PlanStep, RecentFile, Repo, Rule, Run, Session, Skill, Tab, Task, Usage, View, Workflow,
+  Agent, Backlog, Branches, CatalogEntry, Changes, HookEvent, Message, OtherSession, PastSession, Plan, PlanStep, RecentFile, Repo, Rule, Run, Session, Skill, Tab, Task, Usage, View, Workflow,
 } from '../types'
 import { alertsOf } from './agents'
 import type { Alert, Limits } from './agents'
 import { heightOf } from './atlas'
 import { addPrompt, columnsOf, startPrompt } from './backlog'
+import type { DiffRow } from './diff'
 import { elapsed, flow, flowList, ICON, sequence, sequenceList, timeline, TONE } from './diagrams'
-import { bar, clip, clipSegs, day, duration, flat, hour, line, moving, pad, seg, segsWidth, tokens, width, wrap } from './format'
+import { bar, clip, clipSegs, day, duration, flat, hour, line, moment, moving, pad, seg, segsWidth, tokens, width, wrap } from './format'
 import type { Seg, Tone } from './format'
+import { branchPatch, branchRows, branchSegs, changesPatch, changesRows, isShowing } from './git-view'
 import { progress } from './plan'
+import { blank, button, chip, note, press, section, shortPath, switcher, text, WIDE, withButton } from './rows'
+import type { Item, Row } from './rows'
 import { summarize } from './runs'
 import { countOf, hasReports, pipeline, stepOf } from './skills'
-import { cellsOf, toneOf, windowLabel } from './usage'
+import { cellsOf, modelName, toneOf, windowLabel } from './usage'
 import { phaseStats } from './workflow'
 import { changedLines, orderRepos } from './workspace'
 
@@ -26,6 +30,10 @@ export type Model = {
   rules: readonly Rule[]
   hooks: readonly HookEvent[]
   repos: readonly Repo[]
+  changes: Changes
+  /** The open file's diff; its path is '' until one is read. */
+  diff: { path: string; rows: readonly DiffRow[] }
+  branches: Branches
   files: readonly RecentFile[]
   chat: readonly Message[]
   plan: Plan
@@ -39,19 +47,11 @@ export type Model = {
   now: number
   limits: Limits
   reviewLines: number
+  /** The context's fill that raises an alert, in percent; 0 for none. */
+  contextPercent: number
+  /** What Review and Commit + push ask Claude. */
+  prompts: { review: string; commit: string }
 }
-
-export type Action =
-  | { kind: 'view'; patch: Partial<View> }
-  | { kind: 'agent'; id: string }
-  | { kind: 'fill'; text: string }
-
-// One piece of a row; with an action it is a button.
-// `map` stands for the map of the repository, that many rows tall.
-export type Item = { segs: Seg[]; action?: Action; key?: string; map?: { root: string; rows: number } }
-export type Row = Item[]
-
-export const WIDE = 72
 
 export const TABS: readonly { id: Tab; label: string; letter: string }[] = [
   { id: 'overview', label: 'Overview', letter: 'O' },
@@ -64,48 +64,17 @@ export const TABS: readonly { id: Tab; label: string; letter: string }[] = [
   { id: 'rules', label: 'Rules', letter: 'R' },
 ]
 
-const text = (segs: Seg[]): Row => [{ segs }]
-const blank: Row = text([seg(' ')])
-const note = (words: string, columns: number): Row[] => wrap(words, columns).map(one => text([seg(one, 'dim')]))
-
-const press = (segs: Seg[], columns: number, action: Action, key: string): Row => [
-  { segs: [...segs, seg(' '.repeat(Math.max(0, columns - segsWidth(segs))))], action, key },
-]
-
-// Half a cell of the button's colour on each side, so neighbours stand one cell apart.
-const chip = (label: string, isOn = false, tone: Tone = 'normal'): Seg[] => [
-  { text: '▐', tone, chip: { isOn, isEdge: true } },
-  { text: label, tone, isBold: isOn, chip: { isOn, isEdge: false } },
-  { text: '▌', tone, chip: { isOn, isEdge: true } },
-]
-
-const button = (label: string, action: Action, key: string): Item => ({ segs: chip(label), action, key })
-
-const withButton = (left: Seg[], one: Item, columns: number): Row => {
-  const room = columns - segsWidth(one.segs) - 1
-  const start = clipSegs(left, room)
-
-  return [{ segs: [...start, seg(' '.repeat(room - segsWidth(start) + 1))] }, one]
-}
-
-// The heading sits in its own rule: `Chat ─────────── 3 gần nhất`.
-const section = (title: string, right: string, columns: number, rows: Row[], tone: Tone = 'dim', isMoving = false): Row[] => {
-  const end = right === '' ? '' : ` ${clip(right, Math.floor(columns / 2))}`
-  const name = clip(title, columns - width(end) - 4)
-
-  return [
-    text([seg(name, tone === 'warn' ? 'warn' : 'info', true), seg(' '), moving(seg('─'.repeat(Math.max(0, columns - width(name) - width(end) - 1)), 'dim'), isMoving ? 'forth' : undefined), seg(end, tone)]),
-    ...rows,
-    blank,
-  ]
-}
-
-const switcher = <T extends string>(options: readonly (readonly [T, string])[], current: T, patch: (id: T) => Partial<View>): Row =>
-  options.map(([id, label]): Item => ({ segs: chip(label, id === current), action: { kind: 'view', patch: patch(id) }, key: `switch-${id}` }))
-
 export const runningAgents = (model: Model) => model.agents.filter(one => one.status === 'running' && one.id !== 'main')
 
 export const alerts = (model: Model): Alert[] => alertsOf(model.agents, model.now, model.limits)
+
+// Not among the agents' alerts: it stands while nothing runs, so it moves nothing.
+export const contextAlert = ({ usage, contextPercent }: Model) =>
+  usage === null || contextPercent === 0 || usage.percentage < contextPercent
+    ? null
+    : { kind: 'Context', text: `Đã dùng ${usage.percentage}%${usage.compactsAt === null ? '' : `, tự compact ở ${tokens(usage.compactsAt)}`}` }
+
+const compact = (key: string) => button('/compact', { kind: 'fill', text: '/compact ' }, key)
 
 const stepLabel = (skill: Skill, index: number, total: number) => (hasReports(skill) ? `step ${Math.max(1, index + 1)}/${total}` : `≈ step ?/${total}`)
 
@@ -122,16 +91,6 @@ const diffOf = (repo: Repo): Seg[] =>
   repo.files > 0
     ? [seg(`+${repo.added}`, 'ok'), seg(' '), seg(`-${repo.removed}`, 'bad'), seg(` · ${repo.files} file`, 'dim')]
     : [seg(repo.files < 0 ? 'chưa đo diff' : 'clean', 'dim')]
-
-// The end of a path says the most, so a long one loses its start.
-const shortPath = (path: string, columns: number) => {
-  const parts = path.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, '~').split('/')
-  let from = 0
-  const shown = () => (from === 0 ? parts : ['…', ...parts.slice(from)]).join('/')
-  while (width(shown()) > columns && from < parts.length - 1) from += 1
-
-  return clip(shown(), columns)
-}
 
 // Which model answers, how hard it thinks and how full its window is.
 const engineLine = ({ session, usage }: Model, columns: number, lead: string): Seg[] => {
@@ -153,17 +112,21 @@ const header = (model: Model, columns: number): Row[] => {
   const name = (home?.name ?? session.cwd.split('/').at(-1)) || 'session'
   const active = activeRepo(model)
   const elsewhere = active === undefined || active.isHome ? '' : `→ ${[active.name, active.branch].filter(Boolean).join(' · ')}`
-  const branch = home === undefined || home.branch === '' ? '' : `⑂ ${home.branch}`
+  const isOpen = isShowing(model.view, 'branches')
+  const branch = home === undefined || home.branch === '' ? [] : branchSegs(home, isOpen)
+  const toBranches = (segs: Seg[]): Item => ({ segs, action: { kind: 'view', patch: branchPatch(model) }, key: 'head-branch' })
   const icon = isLive(model) ? seg('◐ ', 'run') : seg('○ ', 'dim')
-  const isOneLine = width(name) + width(branch) + 3 <= columns
+  const isOneLine = width(name) + segsWidth(branch) + 3 <= columns
   const diff = home === undefined || home.branch === '' ? [] : diffOf(home)
   const folder = shortPath(session.cwd, columns - segsWidth(diff) - 3)
 
   return [
-    ...(isOneLine
-      ? [text(line([icon, seg(name, 'normal', true)], columns, [seg(branch, 'info')]))]
-      : [text(line([icon, seg(name, 'normal', true)], columns)), text(line([seg('  '), seg(branch, 'info')], columns))]),
-    ...(folder === '' ? [] : [text(line([seg('  '), seg(folder, 'dim')], columns, diff))]),
+    ...(branch.length === 0
+      ? [text(line([icon, seg(name, 'normal', true)], columns))]
+      : isOneLine
+        ? [withButton([icon, seg(name, 'normal', true)], toBranches(branch), columns)]
+        : [text(line([icon, seg(name, 'normal', true)], columns)), [{ segs: [seg('  ')] }, toBranches(clipSegs(branch, columns - 2))]]),
+    ...(folder === '' ? [] : [diff.length === 0 ? text(line([seg('  '), seg(folder, 'dim')], columns)) : withButton([seg('  '), seg(folder, 'dim')], { segs: diff, action: { kind: 'view', patch: changesPatch }, key: 'head-diff' }, columns)]),
     ...(model.usage === null ? [] : [text(engineLine(model, columns, '  '))]),
     ...(elsewhere === '' ? [] : [text(line([seg('  '), seg(elsewhere, 'run')], columns))]),
     ...(session.goal === '' ? [] : [text(line([seg('  '), seg(session.goal)], columns))]),
@@ -335,7 +298,7 @@ const contextSection = ({ usage, now }: Model, columns: number): Row[] => {
     ...packed(
       [
         ...(costUsd === null ? [] : [[seg(`≈$${costUsd.toFixed(2)}`, 'warn')]]),
-        ...usage.rateLimits.map(one => [seg(windowLabel(one), toneOf(one.percentUsed))]),
+        ...usage.rateLimits.map(one => [seg(windowLabel(one), toneOf(one.percentUsed)), ...(one.resetsAt === undefined ? [] : [seg(` reset ${moment(one.resetsAt, now)}`, 'dim')])]),
         [seg('session ', 'dim'), seg(duration(now - usage.startedAt))],
         ...(compactsAt === null ? [] : [[seg(`compact ở ${tokens(compactsAt)}`, 'dim')]]),
       ],
@@ -346,7 +309,8 @@ const contextSection = ({ usage, now }: Model, columns: number): Row[] => {
 
 const overview = (model: Model, columns: number): Row[] => {
   const isWide = columns >= WIDE
-  const found = alertRows(model, columns)
+  const full = contextAlert(model)
+  const found = [...alertRows(model, columns), ...(full === null ? [] : [withButton([seg('! ', 'warn'), seg(isWide ? pad(full.kind, 11) : `${full.kind} `, 'warn', true), seg(full.text)], compact('alert-context'), columns)])]
   const kind = (word: string) => (isWide ? [seg(pad(word, 10), 'dim')] : [])
   const running: Row[] = []
   const add = (icon: string, tone: Tone, word: string, name: string, right: string, tab: Tab) =>
@@ -376,7 +340,7 @@ const overview = (model: Model, columns: number): Row[] => {
   const past = summarize(model.runs).slice(0, 3)
 
   return [
-    ...(found.length > 0 ? section('Alerts', `${alerts(model).length} open`, columns, found, 'warn') : []),
+    ...(found.length > 0 ? section('Alerts', `${alerts(model).length + (full === null ? 0 : 1)} open`, columns, found, 'warn') : []),
     ...planSection(model, columns, true),
     ...section(
       'Running',
@@ -488,6 +452,18 @@ const messageLine = (one: Message, columns: number, right: Seg[] = []) =>
   )
 
 const workspace = (model: Model, columns: number): Row[] => {
+  const { workspace: shown } = model.view
+  const count = model.repos.find(one => one.isHome)?.files ?? 0
+  const options = [['repos', 'Repos'], ['changes', count > 0 ? `Changes ${count}` : 'Changes'], ['branches', 'Branches']] as const
+
+  return [
+    switcher(options, shown, id => (id === 'branches' ? { workspace: id, back: null } : { workspace: id })),
+    blank,
+    ...(shown === 'changes' ? changesRows : shown === 'branches' ? branchRows : reposRows)(model, columns),
+  ]
+}
+
+const reposRows = (model: Model, columns: number): Row[] => {
   const isWide = columns >= WIDE
   const all = orderRepos(model.repos)
   const trees = all.filter(one => one.repo.parent !== '').length
@@ -649,7 +625,7 @@ const history = (model: Model, columns: number): Row[] => {
 }
 
 // A row of a list that opens in place: `▸ name` folded, `▾ name` with its details under it.
-type Listed = { key: string; id: string; name: string; set: string; description: string; path: string; body?: string }
+type Listed = { key: string; id: string; name: string; set: string; description: string; path: string; body?: string; model?: string }
 
 const listRows = (items: readonly Listed[], columns: number, open: string, right: (item: Listed) => Seg[], detail: (item: Listed) => Row[], closed = ''): Row[] =>
   items.flatMap((item): Row[] => {
@@ -813,13 +789,20 @@ const workflowTab = (model: Model, columns: number): Row[] => {
   ]
 }
 
+// What it runs on, before where it comes from: the first is what a narrow pane keeps.
+const agentLine = ({ model = '', effort = '', origin, type }: Agent, columns: number): Row[] => {
+  const parts = [...(model === '' ? [] : [[seg(modelName(model), 'info'), ...(effort === '' ? [] : [seg(` ${effort}`)])]]), ...(origin === '' && type === '' ? [] : [[seg(origin || type, 'dim')]])]
+
+  return parts.length === 0 ? [] : [text(line([seg('  '), ...parts.flatMap((one, at) => (at === 0 ? one : [seg(' · ', 'dim'), ...one]))], columns))]
+}
+
 const agentsTab = (model: Model, columns: number): Row[] => {
   const live = runningAgents(model)
   const over = model.agents.filter(one => one.status !== 'running' && one.id !== 'main')
   const found = new Map(alerts(model).map(one => [one.agentId, one]))
   const main = found.get('main')
   const isWide = columns >= WIDE
-  const items: Listed[] = model.agentCatalog.map(one => ({ key: `agent:${one.id}`, id: one.id, name: one.name, set: one.set, description: one.description, path: one.path }))
+  const items: Listed[] = model.agentCatalog.map(one => ({ key: `agent:${one.id}`, id: one.id, name: one.name, set: one.set, description: one.description, path: one.path, model: one.model ?? '' }))
   const ran = (id: string) => model.agents.filter(one => one.type === id && one.id !== 'main').length
   const rows = [...live]
     .sort((a, b) => Number(found.has(b.id)) - Number(found.has(a.id)))
@@ -831,7 +814,7 @@ const agentsTab = (model: Model, columns: number): Row[] => {
 
       return [
         press(line([icon, seg(one.name, 'normal', true)], columns, right), columns, { kind: 'agent', id: one.id }, `agent-${one.id}`),
-        ...(one.origin === '' && one.type === '' ? [] : [text(line([seg(`  ${one.origin || one.type}`, 'dim')], columns))]),
+        ...agentLine(one, columns),
         ...(alert !== undefined
           ? [text(line([seg(`  ${alert.kind} · ${alert.text.slice(one.name.length + 2)}`, 'warn')], columns))]
           : one.lastTool === '' ? [] : [text(line([seg(`  ${one.lastTool}`)], columns))]),
@@ -853,8 +836,8 @@ const agentsTab = (model: Model, columns: number): Row[] => {
             columns,
             model.view.open,
             'agent',
-            item => (ran(item.id) > 0 ? [seg(`${ran(item.id)} lần`, 'dim')] : []),
-            item => infoRows(item, columns),
+            item => [seg([ran(item.id) > 0 ? `${ran(item.id)} lần` : '', item.model ?? ''].filter(Boolean).join(' · '), 'dim')],
+            item => [...infoRows(item, columns), [{ segs: [seg('    ')] }, button('▶ Run', { kind: 'send', text: `Use the ${item.id} subagent for the current task.` }, `run-${item.key}`)]],
             item => ran(item.id) > 0,
           ),
     ),
@@ -965,12 +948,29 @@ const nowLine = (model: Model): { left: Seg[]; right: Seg[] } => {
   return { left: [seg('Chưa đụng file nào', 'dim')], right: [] }
 }
 
+// The repository, its branch and its changes in one row, the last two to be pressed.
+const miniHead = (model: Model, name: string, home: Repo | undefined, columns: number): Row => {
+  const icon = isLive(model) ? seg('◐ ', 'run') : seg('○ ', 'dim')
+  if (home === undefined || home.branch === '') return text(line([icon, seg(name, 'normal', true)], columns))
+  const diff = clipSegs(diffOf(home), columns)
+  const room = columns - segsWidth(diff) - 1
+  const title = clipSegs([icon, seg(clip(name, Math.max(8, Math.floor(room / 2))), 'normal', true), seg('  ')], room)
+  const branch = clipSegs(branchSegs(home), room - segsWidth(title))
+  const open = (patch: Partial<View>) => ({ kind: 'view' as const, patch: { ...patch, isExpanded: true } })
+
+  return [
+    { segs: title },
+    ...(branch.length === 0 ? [] : [{ segs: branch, action: open(branchPatch(model)), key: 'head-branch' }]),
+    { segs: [seg(' '.repeat(columns - segsWidth(title) - segsWidth(branch) - segsWidth(diff)))] },
+    { segs: diff, action: open(changesPatch), key: 'head-diff' },
+  ]
+}
+
 export const miniRows = (model: Model, columns: number): Row[] => {
   const size = Math.max(28, columns)
   const { session } = model
   const home = model.repos.find(one => one.isHome)
   const name = (home?.name ?? session.cwd.split('/').at(-1)) || 'session'
-  const branch = home === undefined || home.branch === '' ? [] : [seg(`  ⑂ ${home.branch}`, 'info')]
   const { current, done, total } = progress(model.plan.steps)
   const turn = session.isWorking ? `turn ${session.turn} · ${duration(model.now - session.turnStartedAt)}` : session.turn > 0 ? `idle · ${session.turn} turn` : 'idle'
   const plan =
@@ -981,7 +981,7 @@ export const miniRows = (model: Model, columns: number): Row[] => {
   const isNamed = TABS.reduce((sum, one) => sum + width(one.label) + 2, -2) <= size
 
   return [
-    text(line([isLive(model) ? seg('◐ ', 'run') : seg('○ ', 'dim'), seg(name, 'normal', true), ...branch], size, home === undefined || home.branch === '' ? [] : diffOf(home))),
+    miniHead(model, name, home, size),
     text(engineLine(model, size, size >= WIDE ? 'Model ' : '')),
     text(plan),
     text(line(now.left, size, now.right)),
@@ -1002,9 +1002,12 @@ export const expandedRows = (model: Model, columns: number): Row[] => {
 export const hasNews = (model: Model) =>
   runningSkill(model) !== undefined || model.workflows.some(one => one.status === 'running') || runningAgents(model).length > 0 || alerts(model).length > 0
 
+// The row above the prompt while the pane is closed: what goes on, and always the
+// model and how full its context is. Null until either is known.
 export const bandLine = (model: Model, columns: number): Seg[] | null => {
   const step = planStep(model)
-  if (!hasNews(model) && step === null) return null
+  const { usage, session } = model
+  if (!hasNews(model) && step === null && usage === null) return null
   const isWide = columns >= WIDE
   const parts: Seg[][] = []
   if (step !== null) parts.push([seg('◐ ', 'run'), seg(clip(step.title, isWide ? 40 : 18)), seg(` ${step.done + 1}/${step.total}`, 'dim')])
@@ -1020,8 +1023,17 @@ export const bandLine = (model: Model, columns: number): Seg[] | null => {
   }
   const live = runningAgents(model).length
   if (live > 0 && isWide) parts.push([seg(`${live} agent`)])
+  // Where room is short, what goes on comes before the model's name.
+  if (usage !== null && (isWide || parts.length === 0)) {
+    const effort = session.effort ?? ''
+    parts.unshift([seg(usage.model, 'info', true), ...(effort === '' ? [] : [seg(' · ', 'dim'), seg(effort)])])
+  }
   const count = alerts(model).length
-  const alert = count > 0 ? [seg(`! ${count} alert${count > 1 ? 's' : ''} `, 'warn', true)] : []
+  const right = [
+    ...(count > 0 ? [[seg(`! ${count} alert${count > 1 ? 's' : ''}`, 'warn', true)]] : []),
+    ...(usage?.rateLimits ?? []).filter(one => one.percentUsed >= 80).map(one => [seg(windowLabel(one), 'bad'), ...(isWide && one.resetsAt !== undefined ? [seg(` reset ${moment(one.resetsAt, model.now)}`, 'dim')] : [])]),
+    ...(usage === null ? [] : [[seg('ctx ', 'dim'), seg(`${usage.percentage}%`, toneOf(usage.percentage), true)]]),
+  ]
 
-  return line(parts.flatMap((one, index) => (index === 0 ? one : [seg('  '), ...one])), columns, [...alert, seg('/mc', 'dim')])
+  return line(parts.flatMap((one, index) => (index === 0 ? one : [seg('  '), ...one])), columns, right.flatMap((one, index) => (index === 0 ? one : [seg('  '), ...one])))
 }
