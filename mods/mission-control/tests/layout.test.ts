@@ -13,7 +13,8 @@ test('no row of any tab is wider than the pane, and no row breaks a line', () =>
         for (const history of ['chat', 'runs', 'resume'] as const) {
           const model = full()
           const workspace = history === 'resume' ? ('mrs' as const) : ({ timeline: 'repos', flow: 'changes', sequence: 'branches' } as const)[diagram]
-          const shown = { ...model, view: { ...model.view, tab: id, diagram, history, workspace, file: 'new.ts', isSplit: history === 'chat' } }
+          const lists = ({ chat: { skills: 'skills', open: '' }, runs: { skills: 'mcp', open: 'mcp:claude.ai Gmail' }, resume: { skills: 'mcp', open: 'mcp:claude.ai Slack' } } as const)[history]
+          const shown = { ...model, view: { ...model.view, tab: id, diagram, history, workspace, ...lists, file: 'new.ts', isSplit: history === 'chat' } }
           for (const row of [...headRows(shown, columns), ...expandedRows(shown, columns)]) {
             if (rowWidth(row) > columns) throw new Error(`${id}/${diagram}/${history} at ${columns}: ${rowWidth(row)} cells: ${row.flatMap(one => one.segs.map(part => part.text)).join('')}`)
             expect(row.some(one => one.segs.some(part => part.text.includes('\n')))).toBe(false)
@@ -27,8 +28,9 @@ test('no row of any tab is wider than the pane, and no row breaks a line', () =>
 
 test('an empty session draws every tab', () => {
   const model = full()
-  const empty: Model = { ...model, session: EMPTY_SESSION, usage: null, skills: [], workflows: [], agents: [], rules: [], hooks: [], repos: [], files: [], chat: [], plan: { goal: null, steps: [] }, backlog: EMPTY_BACKLOG, changes: { root: '', files: [], note: '', diffs: 0 }, branches: { root: '', list: [], busy: '', error: '' }, mrs: { root: '', place: null, isKnown: false, list: [], at: 0, isLoading: false, error: '' }, atlas: { root: '', files: 0 }, runs: [], others: [] }
+  const empty: Model = { ...model, session: EMPTY_SESSION, usage: null, skills: [], workflows: [], agents: [], servers: [], mcpTools: null, mcpUses: {}, rules: [], hooks: [], repos: [], files: [], chat: [], plan: { goal: null, steps: [] }, backlog: EMPTY_BACKLOG, changes: { root: '', files: [], note: '', diffs: 0 }, branches: { root: '', list: [], busy: '', error: '' }, mrs: { root: '', place: null, isKnown: false, list: [], at: 0, isLoading: false, error: '' }, atlas: { root: '', files: 0 }, runs: [], others: [] }
   for (const { id } of TABS) expect(bodyRows({ ...empty, view: { ...EMPTY_VIEW, tab: id } }, 50).length).toBeGreaterThan(1)
+  expect(bodyRows({ ...empty, view: { ...EMPTY_VIEW, tab: 'skills', skills: 'mcp' } }, 50).length).toBeGreaterThan(1)
   expect(bandLine(empty, 80)).toBe(null)
 })
 
@@ -36,7 +38,8 @@ test('two buttons never share a key', () => {
   for (const { id } of TABS) {
     for (const workspace of ['repos', 'changes', 'branches', 'mrs'] as const) {
       const model = full()
-      const shown = { ...model, view: { ...model.view, tab: id, workspace, file: 'new.ts' } }
+      const lists = workspace === 'mrs' ? ({ skills: 'mcp', open: 'mcp:claude.ai Slack' } as const) : {}
+      const shown = { ...model, view: { ...model.view, tab: id, workspace, ...lists, file: 'new.ts' } }
       const keys = [...headRows(shown, 80), ...bodyRows(shown, 80)].flat().flatMap(one => (one.key === undefined ? [] : [one.key]))
       expect(new Set(keys).size).toBe(keys.length)
     }

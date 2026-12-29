@@ -6,7 +6,7 @@ import { fillTarget, isPlainPath, letterOf, LETTER_TONE } from './changes'
 import { pagesOf, sourceOf, splitRows } from './diff'
 import { ago, clip, line, seg, segsWidth, wrap } from './format'
 import type { Seg } from './format'
-import { blank, button, flow, note, press, section, shortPath, text, WIDE } from './rows'
+import { blank, button, flow, note, pager, press, section, shortPath, text, WIDE } from './rows'
 import type { Item, Row } from './rows'
 import type { Model } from './view'
 
@@ -117,11 +117,10 @@ const diffPart = (model: Model, file: FileChange, columns: number): Row[] => {
   const pages = pagesOf(diff.rows, view.isSplit ? 40 : 200)
   const page = Math.min(view.page, pages.length - 1)
   const rows = pages[page] ?? []
-  const turn = (label: string, to: number): Item => button(label, { kind: 'view', patch: { page: to } }, `page-${to}`)
 
   return [
     ...(view.isSplit ? splitRows(rows, columns).map(text) : [[{ segs: [], code: { source: sourceOf(rows), path: file.path } }]]),
-    ...(pages.length > 1 ? flow([...(page > 0 ? [turn('‹ Trước', page - 1)] : []), { segs: [seg(`trang ${page + 1}/${pages.length}`, 'dim')] }, ...(page < pages.length - 1 ? [turn('Sau ›', page + 1)] : [])], columns) : []),
+    ...pager(page, pages.length, columns, to => ({ page: to })),
     blank,
   ]
 }

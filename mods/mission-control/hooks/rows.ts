@@ -1,6 +1,6 @@
 // What every part of the pane is built from: rows of pieces, some of them buttons.
 import type { Choice } from './branches'
-import { clip, clipSegs, moving, seg, segsWidth, width, wrap } from './format'
+import { clip, clipSegs, line, moving, seg, segsWidth, width, wrap } from './format'
 import type { Seg, Tone } from './format'
 import type { View } from '../types'
 
@@ -73,6 +73,20 @@ export const section = (title: string, right: string, columns: number, rows: Row
 export const switcher = <T extends string>(options: readonly (readonly [T, string])[], current: T, patch: (id: T) => Partial<View>): Row =>
   options.map(([id, label]): Item => ({ segs: chip(label, id === current), action: { kind: 'view', patch: patch(id) }, key: `switch-${id}` }))
 
+// A row of a list that opens in place: `▸ name` folded, `▾ name` with its details under it.
+export const listRows = <T extends { key: string; name: string }>(items: readonly T[], columns: number, open: string, right: (item: T) => Seg[], detail: (item: T) => Row[], closed = ''): Row[] =>
+  items.flatMap((item): Row[] => {
+    const isOpen = item.key === open
+    const head = press(
+      line([seg(`${closed === '' ? '' : '  '}${isOpen ? '▾ ' : '▸ '}`, 'dim'), seg(item.name, 'normal', isOpen)], columns, right(item)),
+      columns,
+      { kind: 'view', patch: { open: isOpen ? closed : item.key } },
+      `open-${item.key}`,
+    )
+
+    return isOpen ? [head, ...detail(item), blank] : [head]
+  })
+
 // One cell between neighbours; what does not fit goes on to the next row.
 export const flow = (items: readonly Item[], columns: number): Row[] => {
   const rows: Row[] = []
@@ -90,6 +104,13 @@ export const flow = (items: readonly Item[], columns: number): Row[] => {
   }
 
   return rows
+}
+
+// `‹ Trước  trang 2/3  Sau ›`, for what one drawing cannot hold; nothing for a single page.
+export const pager = (page: number, count: number, columns: number, patch: (to: number) => Partial<View>): Row[] => {
+  const turn = (label: string, to: number): Item => button(label, { kind: 'view', patch: patch(to) }, `page-${to}`)
+
+  return count < 2 ? [] : flow([...(page > 0 ? [turn('‹ Trước', page - 1)] : []), { segs: [seg(`trang ${page + 1}/${count}`, 'dim')] }, ...(page < count - 1 ? [turn('Sau ›', page + 1)] : [])], columns)
 }
 
 // The end of a path says the most, so a long one loses its start.

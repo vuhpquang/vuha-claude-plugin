@@ -86,7 +86,7 @@ Các tab còn lại:
 
 - **Overview**: tóm tắt mọi thứ đang chạy, context window chia theo loại, chi phí ước tính, rate limit 5h/7d, mốc auto-compact, gợi ý bước tiếp.
 - **History**: các lượt chat, thời gian chạy so với trung bình.
-- **Skills**: mọi skill và command dùng được, nhóm theo plugin; skill đang chạy ở step nào.
+- **Skills**: mọi skill và command dùng được, nhóm theo plugin; skill đang chạy ở step nào. Mục **MCP** liệt kê các MCP server của session: đã kết nối, lỗi hay cần đăng nhập, có những tool nào, đã gọi mấy lần.
 - **Workflow**: xem workflow dạng timeline, flow hoặc sequence.
 - **Rules**: file rule và hook đã cấu hình.
 
@@ -99,7 +99,7 @@ Pane cảnh báo khi có yêu cầu quyền, agent đứng yên quá 2 phút, m�
 | Phím, lệnh | Tác dụng |
 | --- | --- |
 | `/mc` | Mở, đóng pane |
-| `/mc changes`, `/mc branches`, `/mc mr`, `/mc <tab>` | Mở thẳng mục đó |
+| `/mc changes`, `/mc branches`, `/mc mr`, `/mc mcp`, `/mc <tab>` | Mở thẳng mục đó |
 | `/mc add <path>` | Ghim thêm repo để đo cả diff |
 | `/pull` | `git pull --ff-only` |
 | `1` – `8`, hoặc `O P W H S F A R` | Đổi tab khi con trỏ đang ở pane |

@@ -1,5 +1,5 @@
 import type {
-  Agent, Backlog, Branches, CatalogEntry, Changes, HookEvent, MergeRequests, Message, OtherSession, PastSession, Plan, PlanStep, RecentFile, Repo, Rule, Run, Session, Skill, Tab, Task, Usage, View, Workflow,
+  Agent, Backlog, Branches, CatalogEntry, Changes, HookEvent, McpServer, McpTool, MergeRequests, Message, OtherSession, PastSession, Plan, PlanStep, RecentFile, Repo, Rule, Run, Session, Skill, Tab, Task, Usage, View, Workflow,
 } from '../types'
 import { alertsOf } from './agents'
 import type { Alert, Limits } from './agents'
@@ -11,9 +11,10 @@ import { elapsed, flow, flowList, ICON, sequence, sequenceList, timeline, TONE }
 import { bar, clip, clipSegs, day, duration, flat, hour, line, moment, moving, pad, seg, segsWidth, tokens, width, wrap } from './format'
 import type { Seg, Tone } from './format'
 import { branchPatch, branchRows, branchSegs, changesPatch, changesRows, isShowing } from './git-view'
+import { mcpRows, mcpWord } from './mcp-view'
 import { mrRows, requestWord } from './mr-view'
 import { progress } from './plan'
-import { blank, button, chip, flow as flowItems, note, press, section, shortPath, switcher, text, WIDE, withButton } from './rows'
+import { blank, button, chip, flow as flowItems, listRows, note, press, section, shortPath, switcher, text, WIDE, withButton } from './rows'
 import type { Item, Row } from './rows'
 import { summarize } from './runs'
 import { countOf, hasReports, pipeline, stepOf } from './skills'
@@ -27,6 +28,11 @@ export type Model = {
   skills: readonly Skill[]
   skillCatalog: readonly CatalogEntry[]
   agentCatalog: readonly CatalogEntry[]
+  servers: readonly McpServer[]
+  /** Null until listed. */
+  mcpTools: readonly McpTool[] | null
+  /** Calls so far, by the tool's full name. */
+  mcpUses: Readonly<Record<string, number>>
   workflows: readonly Workflow[]
   agents: readonly Agent[]
   rules: readonly Rule[]
@@ -317,7 +323,7 @@ const overview = (model: Model, columns: number): Row[] => {
   const kind = (word: string) => (isWide ? [seg(pad(word, 10), 'dim')] : [])
   const running: Row[] = []
   const add = (icon: string, tone: Tone, word: string, name: string, right: string, tab: Tab) =>
-    running.push(press(line([seg(`${icon} `, tone), ...kind(word), seg(name)], columns, [seg(right)]), columns, { kind: 'view', patch: { tab } }, `run-${word}`))
+    running.push(press(line([seg(`${icon} `, tone), ...kind(word), seg(name)], columns, [seg(right)]), columns, { kind: 'view', patch: tab === 'skills' ? { tab, skills: 'skills' } : { tab } }, `run-${word}`))
 
   const skill = runningSkill(model)
   if (skill !== undefined) {
@@ -386,7 +392,7 @@ const overview = (model: Model, columns: number): Row[] => {
             const count = one === null ? 'planned' : one.steps.length > 0 ? countOf(one) : elapsed(one, model.now)
             const segs = line([seg(`${ICON[status]} `, TONE[status]), seg(name, one === null ? 'dim' : 'normal')], columns, [seg(count, 'dim')])
 
-            return one === null ? text(segs) : press(segs, columns, { kind: 'view', patch: { tab: 'skills', open: `skill:${one.id}` } }, `pipe-${index}`)
+            return one === null ? text(segs) : press(segs, columns, { kind: 'view', patch: { tab: 'skills', skills: 'skills', open: `skill:${one.id}` } }, `pipe-${index}`)
           }),
         )
       : []),
@@ -627,21 +633,7 @@ const history = (model: Model, columns: number): Row[] => {
   ]
 }
 
-// A row of a list that opens in place: `▸ name` folded, `▾ name` with its details under it.
 type Listed = { key: string; id: string; name: string; set: string; description: string; path: string; body?: string; model?: string }
-
-const listRows = (items: readonly Listed[], columns: number, open: string, right: (item: Listed) => Seg[], detail: (item: Listed) => Row[], closed = ''): Row[] =>
-  items.flatMap((item): Row[] => {
-    const isOpen = item.key === open
-    const head = press(
-      line([seg(`${closed === '' ? '' : '  '}${isOpen ? '▾ ' : '▸ '}`, 'dim'), seg(item.name, 'normal', isOpen)], columns, right(item)),
-      columns,
-      { kind: 'view', patch: { open: isOpen ? closed : item.key } },
-      `open-${item.key}`,
-    )
-
-    return isOpen ? [head, ...detail(item), blank] : [head]
-  })
 
 const GROUP = 60
 
@@ -692,7 +684,7 @@ const stepRows = (skill: Skill, now: number, columns: number): Row[] => {
 }
 
 // The skills on disk, then any the session used that no file was found for.
-const skillsTab = (model: Model, columns: number): Row[] => {
+const skillRows = (model: Model, columns: number): Row[] => {
   const known = new Set(model.skillCatalog.map(one => one.id))
   const items: Listed[] = [
     ...model.skillCatalog.map(one => ({ key: `skill:${one.id}`, id: one.id, name: one.name, set: one.set, description: one.description, path: one.path })),
@@ -749,6 +741,12 @@ const skillsTab = (model: Model, columns: number): Row[] => {
     ]),
   ]
 }
+
+const skillsTab = (model: Model, columns: number): Row[] => [
+  switcher([['skills', 'Skills'], ['mcp', mcpWord(model.servers)]] as const, model.view.skills, id => ({ skills: id })),
+  blank,
+  ...(model.view.skills === 'mcp' ? mcpRows(model, columns) : skillRows(model, columns)),
+]
 
 const workflowTab = (model: Model, columns: number): Row[] => {
   const run = latestWorkflow(model)

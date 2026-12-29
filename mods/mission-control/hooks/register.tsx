@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderChildren, RenderElement } from 'claude-code'
 
-import type { Branches, CatalogEntry, Changes, MergeRequests, Message, OtherSession, Place, Repo, Rule, Run, RunKind, Tab, Task, View } from '../types'
+import type { Branches, CatalogEntry, Changes, McpServer, McpTool, MergeRequests, Message, OtherSession, Place, Repo, Rule, Run, RunKind, Tab, Task, View } from '../types'
 import { addAgent, callEnded, callStarted, callText, endAgent, errorKeyOf, MAIN, newAgent, openCalls, patchAgent } from './agents'
 import { changedPaths, lightsOf, named, parseTree, plotsOf, TREE } from './atlas'
 import type { AtlasFile, Plot } from './atlas'
@@ -15,6 +15,8 @@ import type { DiffRow } from './diff'
 import { clip, fitting, flat, scopeOf, segsWidth } from './format'
 import type { Seg, Tone } from './format'
 import { backPatch, bandHead, changesPatch, filterKey, isShowing, openBranches } from './git-view'
+import { toolsOf } from './mcp'
+import { isMcpShown } from './mcp-view'
 import { moves } from './motion'
 import { firstPrompt, HEAD_BYTES, idOf } from './resume'
 import { configuredHooks, EMPTY_SESSION, EMPTY_VIEW, hooksOf, isReview, promptText, rulePlaces, shortPath } from './observe'
@@ -43,6 +45,10 @@ const workflows = atom({ plugin: 'mission-control', key: 'workflows' } as const,
 const agents = atom({ plugin: 'mission-control', key: 'agents' } as const, [])
 const skillCatalog = atom({ plugin: 'mission-control', key: 'skillCatalog' } as const, [] as CatalogEntry[])
 const agentCatalog = atom({ plugin: 'mission-control', key: 'agentCatalog' } as const, [] as CatalogEntry[])
+const mcpUses = atom({ plugin: 'mission-control', key: 'mcpUses' } as const, {} as Record<string, number>)
+const mcpReads = atom({ plugin: 'mission-control', key: 'mcpReads' } as const, 0)
+// The engine's own list: a server that connects or drops draws the pane again.
+const servers = atom({ plugin: 'engine', key: 'servers' } as const, undefined)
 const rules = atom({ plugin: 'mission-control', key: 'rules' } as const, [])
 const hooks = atom({ plugin: 'mission-control', key: 'hooks' } as const, [])
 const repos = atom({ plugin: 'mission-control', key: 'repos' } as const, [])
@@ -136,6 +142,9 @@ let isTicking = false
 // The open file's diff, read once: too much to pass through the state at each drawing.
 let diff: { path: string; rows: DiffRow[] } = { path: '', rows: [] }
 let isChangesStale = true
+// Hundreds of tools with their words, listed only while the MCP list is on show.
+let mcpTools: McpTool[] | null = null
+let areToolsStale = true
 let mrsAt = -Infinity
 let beatAt = 0
 let gitAt = 0
@@ -154,6 +163,10 @@ const model = async ($: EngineInterface): Promise<Model> => ({
   workflows: await read($, workflows),
   skillCatalog: await read($, skillCatalog),
   agentCatalog: await read($, agentCatalog),
+  servers: await read($, servers).then((list): readonly McpServer[] => list ?? [], () => []),
+  // Reading the count is what draws the list again once it was read.
+  mcpTools: (await read($, mcpReads)) > 0 ? mcpTools : null,
+  mcpUses: await read($, mcpUses),
   agents: await read($, agents),
   rules: await read($, rules),
   hooks: await read($, hooks),
@@ -699,6 +712,7 @@ const tick = async ($: EngineInterface) => {
       isChangesStale = false
       await quietly(() => readChanges($))
     }
+    if (areToolsStale && isMcpShown(before.view)) await quietly(() => readTools($))
     // Only which site it is, from the remote: the site itself is asked when the person presses.
     if (before.view.tab === 'workspace' && before.mrs.root !== before.repos.find(one => one.isHome)?.root) await quietly(() => readPlace($))
     if (isBacklogStale) {
@@ -877,6 +891,12 @@ const readCatalog = async ($: EngineInterface, kind: 'skill' | 'agent') => {
   else await update($, agentCatalog, () => sorted)
 }
 
+const readTools = async ($: EngineInterface) => {
+  areToolsStale = false
+  mcpTools = toolsOf(await $.tool.list())
+  await update($, mcpReads, count => count + 1)
+}
+
 const skillText = async ($: EngineInterface, id: string) => {
   const { cwd } = await read($, session)
   const home = (await $.env.get('HOME')) ?? ''
@@ -940,6 +960,7 @@ const act = async ($: EngineInterface, action: Action) => {
       await quietly(() => readBranches($))
     }
     if (patch.workspace === 'mrs') await quietly(() => readPlace($))
+    if ((patch.tab !== undefined || patch.skills !== undefined) && isMcpShown(shown)) await quietly(() => readTools($))
     if (patch.workspace === 'changes') {
       isChangesStale = false
       await quietly(() => readChanges($))
@@ -973,11 +994,12 @@ const openPane = async ($: EngineInterface) => {
   return $.ui.open({ id: PANE, title: 'Mission Control', focus: true, rows: rowsFor((await read($, view)).isExpanded) })
 }
 
-// `/mc changes`, `/mc branches`, `/mc mr` or a tab's name: where to open the pane.
+// `/mc changes`, `/mc branches`, `/mc mr`, `/mc mcp` or a tab's name: where to open the pane.
 const patchFor = (word: string, shown: View, isClosed: boolean): Partial<View> | null => {
   if (word === 'changes') return changesPatch
   if (word === 'branches' || word === 'branch') return openBranches(shown, isClosed)
   if (['mr', 'mrs', 'pr', 'prs'].includes(word)) return { tab: 'workspace', workspace: 'mrs' }
+  if (word === 'mcp') return { tab: 'skills', skills: 'mcp' }
 
   return TABS.some(one => one.id === word) ? { tab: word as Tab } : null
 }
@@ -1012,7 +1034,7 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     const started = await next(e)
-    await $.command.register({ name: 'mc', description: 'Mission Control: show or hide the pane, open it at a tab, or pin a repo', argumentHint: '[changes|branches|mr|<tab>|add <path>|remove <path>]' })
+    await $.command.register({ name: 'mc', description: 'Mission Control: show or hide the pane, open it at a tab, or pin a repo', argumentHint: '[changes|branches|mr|mcp|<tab>|add <path>|remove <path>]' })
     await quietly(() => $.command.register({ name: 'pull', description: 'git pull --ff-only on the current branch' }))
     await $.tool.register({ name: TOOL_NAME, description: TOOL_DESCRIPTION, inputSchema: INPUT_SCHEMA, isDeferred: false, isConcurrencySafe: true })
     await $.tool.register({ name: PLAN_TOOL_NAME, description: PLAN_TOOL_DESCRIPTION, inputSchema: PLAN_INPUT_SCHEMA, isDeferred: false })
@@ -1038,6 +1060,7 @@ export const register: Register = (on, options) => {
       for (const one of [calls, asks, offsets, noted, outputAt]) one.clear()
       await update($, session, one => ({ ...EMPTY_SESSION, id: one.id, cwd: one.cwd, effort: one.effort }))
       await update($, skills, () => [])
+      await update($, mcpUses, () => ({}))
       await update($, workflows, () => [])
       await update($, agents, () => [])
       await update($, chat, () => [])
@@ -1182,6 +1205,13 @@ export const register: Register = (on, options) => {
     return said(summary(found.steps))
   }).catch(() => ({ deny: 'Mission Control could not store the plan; carry on without it.' }))
 
+  // A server that connects brings its tools, one that drops takes them along.
+  on('state.set', { plugin: 'engine', key: 'servers' }, async ($, e, next) => {
+    areToolsStale = true
+
+    return next(e)
+  })
+
   // ------------------------------------------------------------- agents
 
   on('agent.spawn', async ($, e, next) => {
@@ -1254,6 +1284,8 @@ export const register: Register = (on, options) => {
       const hasFailed = answer.deny !== undefined || answer.isError === true
       const said = answer.deny ?? (typeof answer.text === 'string' ? answer.text : '')
       await settled($, { agentId: e.agentId ?? MAIN, callId: e.tool_use_id, tool: e.tool, input }, hasFailed ? errorKeyOf(e.tool, said) : '')
+      const tool = String(e.tool)
+      if (tool.startsWith('mcp__') && answer.deny === undefined) await update($, mcpUses, all => ({ ...all, [tool]: (all[tool] ?? 0) + 1 }))
       if (hasFailed) return
       if (e.tool === 'Workflow') await workflowStarted($, e.tool_use_id, input, (answer.result ?? {}) as Record<string, unknown>)
       if (e.tool === 'Skill' && e.agentId === undefined && typeof input.skill === 'string') await skillStarted($, input.skill)
@@ -1288,7 +1320,7 @@ export const register: Register = (on, options) => {
     }
     if (verb !== '') {
       const patch = rest.length > 0 ? null : patchFor(verb, { ...EMPTY_VIEW, ...(await read($, view)) }, !(await isShown($)))
-      if (patch === null) return { text: 'Usage: /mc, /mc changes, /mc branches, /mc mr, /mc <tab>, /mc add <path>, /mc remove <path>' }
+      if (patch === null) return { text: 'Usage: /mc, /mc changes, /mc branches, /mc mr, /mc mcp, /mc <tab>, /mc add <path>, /mc remove <path>' }
       const placed = await openAt($, patch)
 
       return { text: placed.isPlaced ? 'Mission Control open.' : `Pane chưa hiện được: ${placed.reason}` }

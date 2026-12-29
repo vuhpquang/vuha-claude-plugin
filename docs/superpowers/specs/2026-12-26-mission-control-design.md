@@ -119,6 +119,14 @@ Mod chỉ đọc backlog. **▶ Start** và **+ Add task** điền sẵn prompt 
   - Chỉ gọi mạng khi người dùng bấm **Làm mới**: không có timer, mở mục này cũng không gọi. Hai lần đọc cách nhau ít nhất 5 giây. Đọc lỗi thì giữ danh sách cũ.
   - Remote do repo khai, nên token chỉ gửi tới github.com (qua `gh`), tới địa chỉ người dùng tự đặt (`gitlabApiUrl`, `GITLAB_API_URL`), hoặc tới host họ đã bấm **Cho phép**. Không đi theo redirect cũng vì lý do đó.
 
+## MCP (0.12.0)
+
+Tab **Skills** có hai mục **Skills** và **MCP**, cùng lý do với Workspace: dock không đủ chỗ cho tab thứ chín.
+
+- **Server và trạng thái** lấy từ giá trị `servers` của engine, giống `/mcp`, nên tự cập nhật khi server kết nối hay rớt. Lỗi đứng đầu, cần đăng nhập và đang tắt đứng cuối. Mod không tự kết nối hay đăng nhập: nút `/mcp` chỉ điền vào ô nhập.
+- **Tool** lấy từ `$.tool.list()`, chỉ đọc khi mục này đang mở, vì có thể tới vài trăm tool. Tool được ghép với server theo tiền tố `mcp__<server>__`; server mà engine không liệt kê (do host cấp) vẫn hiện theo tên trong tiền tố. Server nhiều tool thì chia trang 90 dòng.
+- **Số lần gọi** tính từ khi session bắt đầu hoặc `/clear`, gồm cả lần gọi của subagent.
+
 ## Code map
 
 Đầu tab **Workspace** là bản đồ của repo vừa được sửa (chưa sửa gì thì repo của session):

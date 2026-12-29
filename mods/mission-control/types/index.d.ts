@@ -89,6 +89,18 @@ export type CatalogEntry = {
   model?: string
 }
 
+/** An MCP server of the session, as the engine reports it. */
+export type McpServer = {
+  /** As /mcp lists it. */
+  name: string
+  /** Where it was configured (`user`, `project`, `plugin`, `claudeai`), or '' when the engine does not say. */
+  scope: string
+  state: 'connected' | 'pending' | 'failed' | 'needs-auth' | 'disabled'
+}
+
+/** `mcp__<server>__<tool>` and what it does. */
+export type McpTool = { name: string; description: string }
+
 /** A settings hook event and what is configured on it. */
 export type HookEvent = { event: string; commands: string[] }
 
@@ -249,6 +261,8 @@ export type View = {
   isExpanded: boolean
   /** What the Workspace tab shows. */
   workspace: 'repos' | 'changes' | 'branches' | 'mrs'
+  /** What the Skills tab shows. */
+  skills: 'skills' | 'mcp'
   /** Where the branch list was opened from, to go back to. */
   back: { tab: Tab; isExpanded: boolean; isClosed?: boolean } | null
   /** The changed file whose diff is open, or ''. */
@@ -317,6 +331,10 @@ declare module 'claude-code' {
       skills: Skill[]
       skillCatalog: CatalogEntry[]
       agentCatalog: CatalogEntry[]
+      /** How often each MCP tool was called, by its full name. */
+      mcpUses: Record<string, number>
+      /** How many times the MCP tools were listed: they are kept outside the state, and this draws them. */
+      mcpReads: number
       workflows: Workflow[]
       agents: Agent[]
       rules: Rule[]

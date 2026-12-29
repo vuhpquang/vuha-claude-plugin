@@ -1,7 +1,7 @@
 {
   "name": "mission-control",
-  "version": "0.11.0",
-  "description": "A pane that shows what the session is doing: model, effort and context window, plan and backlog, uncommitted changes, branches and the repo's GitHub or GitLab merge requests, skills and their steps, workflow phases, agents, alerts, repos, chat, rules and hooks",
+  "version": "0.12.0",
+  "description": "A pane that shows what the session is doing: model, effort and context window, plan and backlog, uncommitted changes, branches and the repo's GitHub or GitLab merge requests, skills and their steps, MCP servers and their tools, workflow phases, agents, alerts, repos, chat, rules and hooks",
   "author": {
     "name": "vu.ha"
   },
